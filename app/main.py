@@ -15,7 +15,7 @@ from app.database import get_db, init_db  # noqa: E402
 from app.models import FantasyTeam, Player  # noqa: E402
 from app.routers import fantasy  # noqa: E402
 from app.routers.fantasy import get_now  # noqa: E402
-from app.scoring import DEFAULT_COST, player_leaderboard  # noqa: E402
+from app.scoring import DEFAULT_COST, latest_season, player_leaderboard  # noqa: E402
 
 
 @asynccontextmanager
@@ -47,8 +47,9 @@ def read_root():
 
 
 @app.get("/leaderboard")
-def get_leaderboard(db: Session = Depends(get_db)):
-    return {"leaderboard": player_leaderboard(db)}
+def get_leaderboard(season: str | None = None, db: Session = Depends(get_db)):
+    season = season or latest_season(db)
+    return {"season": season, "leaderboard": player_leaderboard(db, season)}
 
 
 @app.get("/players")
@@ -97,9 +98,11 @@ def edit_team_page(team_id: int, request: Request, token: str = "",
 
 
 @app.get("/league", response_class=HTMLResponse)
-def league_page(request: Request, db: Session = Depends(get_db), now=Depends(get_now)):
-    table = game.standings(db, now)
+def league_page(request: Request, season: str | None = None,
+                db: Session = Depends(get_db), now=Depends(get_now)):
+    season = season or game.current_season(db, now)
+    table = game.standings(db, now, season)
     numbers = sorted({n for row in table for n in row["gameweeks"]})
     return templates.TemplateResponse(request, "league.html", {
-        "table": table, "gameweek_numbers": numbers,
+        "table": table, "gameweek_numbers": numbers, "season": season,
     })

@@ -107,8 +107,19 @@ def next_gameweek(db: Session, now: datetime) -> Gameweek | None:
     )
 
 
-def locked_gameweeks(db: Session, now: datetime) -> list[Gameweek]:
-    return db.query(Gameweek).filter(Gameweek.deadline <= now).order_by(Gameweek.deadline).all()
+def locked_gameweeks(db: Session, now: datetime, season: str | None = None) -> list[Gameweek]:
+    query = db.query(Gameweek).filter(Gameweek.deadline <= now)
+    if season is not None:
+        query = query.filter(Gameweek.season == season)
+    return query.order_by(Gameweek.deadline).all()
+
+
+def current_season(db: Session, now: datetime) -> str | None:
+    """The season of the next deadline, or else of the most recent one."""
+    gw = next_gameweek(db, now)
+    if gw is None:
+        gw = db.query(Gameweek).order_by(Gameweek.deadline.desc()).first()
+    return gw.season if gw else None
 
 
 # --- Selection --------------------------------------------------------------
@@ -228,13 +239,17 @@ def team_gameweek_breakdown(db: Session, team_id: int, gw: Gameweek,
     return sorted(out, key=lambda p: -p.points)
 
 
-def standings(db: Session, now: datetime) -> list[dict]:
-    """All teams ranked by total points over locked gameweeks."""
+def standings(db: Session, now: datetime, season: str | None = None) -> list[dict]:
+    """All teams ranked by total points over a season's locked gameweeks.
+
+    Defaults to the current season.
+    """
     teams = db.query(FantasyTeam).all()
     for team in teams:
         lock_past_gameweeks(db, team, now)
 
-    gameweeks = locked_gameweeks(db, now)
+    season = season or current_season(db, now)
+    gameweeks = locked_gameweeks(db, now, season)
     weekly: dict[int, dict[int, int]] = defaultdict(dict)  # team -> gw number -> points
     for gw in gameweeks:
         points = _points_by_player(db, gw)

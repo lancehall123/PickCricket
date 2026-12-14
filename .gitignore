@@ -11,4 +11,5 @@ venv/
 *.db
 *.sqlite3
 result_ids_*.txt
+data/
 /[0-9]*.json

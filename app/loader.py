@@ -1,0 +1,350 @@
+"""Load a season's match scorecards from Play-Cricket / ResultsVault.
+
+Usage, from the repo root:
+
+    python -m app.loader --season-id 258            # load new matches
+    python -m app.loader --season-id 258 --refresh  # re-download every match
+    python -m app.loader --offline                  # re-process saved scorecards
+
+The ResultsVault API needs the token in PLAY_CRICKET_API_TOKEN (set in .env or
+the environment; see .env.example). Every scorecard downloaded is saved under
+data/scorecards/, so a change to the parsing can be applied with --offline
+without downloading again or needing a token.
+
+After loading, player points are recalculated for the seasons touched.
+Player prices are not changed: set them with POST /admin/prices.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import os
+import re
+import sys
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+import requests
+from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+from requests.adapters import HTTPAdapter
+from sqlalchemy.orm import Session
+from urllib3.util.retry import Retry
+
+from app.database import SessionLocal, init_db
+from app.models import Match, Player, PlayerPerformance
+from app.scoring import balls_to_overs, overs_to_balls, recalculate_player_stats
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CACHE_DIR = REPO_ROOT / "data" / "scorecards"
+
+SITE_URL = "https://crosbyiom.play-cricket.com"
+RESULTS_URL = f"{SITE_URL}/Matches"
+MAPPING_URL = "https://api.resultsvault.co.uk/rv/mappings/4/12/{result_id}/?apiid=1003&sportid=1"
+SCORECARD_URL = "https://api.resultsvault.co.uk/rv/130000/matches/{match_id}/?apiid=1003&strmflg=3"
+
+TIMEOUT = 30          # seconds per request
+DELAY = 1.0           # seconds between matches, to go easy on the site
+MAX_PAGES = 50        # safety stop for the results listing
+
+
+class TokenRejected(RuntimeError):
+    """The API refused the token: it has expired or is wrong."""
+
+
+# --- HTTP -------------------------------------------------------------------
+
+class ResultsClient:
+    """Talks to the results site. Swap for a fake in tests."""
+
+    def __init__(self, token: str):
+        self.session = requests.Session()
+        retry = Retry(total=3, backoff_factor=2, status_forcelist=[429, 500, 502, 503, 504],
+                      allowed_methods=["GET"])
+        self.session.mount("https://", HTTPAdapter(max_retries=retry))
+        self.session.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Referer": f"{SITE_URL}/",
+            "Origin": SITE_URL,
+        })
+        self.api_headers = {"X-IAS-API-REQUEST": token}
+
+    def _api_get(self, url: str) -> requests.Response:
+        res = self.session.get(url, headers=self.api_headers, timeout=TIMEOUT)
+        if res.status_code in (401, 403):
+            raise TokenRejected(
+                f"The results API refused the token (HTTP {res.status_code}). "
+                "Copy a fresh X-IAS-API-REQUEST value into PLAY_CRICKET_API_TOKEN in .env "
+                "(see the README) and run the loader again."
+            )
+        res.raise_for_status()
+        return res
+
+    def result_ids(self, season_id: int) -> list[int]:
+        ids: set[int] = set()
+        for page in range(1, MAX_PAGES + 1):
+            params = {
+                "tab": "Result", "selected_season_id": season_id, "seasonchange": "f",
+                "season_id": season_id, "view_by": "year", "home_or_away": "both",
+                "q[category_id]": "all", "q[gender_id]": "all", "team_id": "", "page": page,
+            }
+            res = self.session.get(RESULTS_URL, params=params, timeout=TIMEOUT)
+            res.raise_for_status()
+            found = {
+                int(m.group(1))
+                for a in BeautifulSoup(res.text, "html.parser").find_all("a", href=True)
+                if (m := re.search(r"/website/results/(\d+)", a["href"]))
+            }
+            if not found:
+                break
+            ids |= found
+        return sorted(ids)
+
+    def match_id(self, result_id: int) -> int | None:
+        return self._api_get(MAPPING_URL.format(result_id=result_id)).json().get("object_id1")
+
+    def scorecard(self, match_id: int) -> dict:
+        res = self._api_get(SCORECARD_URL.format(match_id=match_id))
+        try:
+            return json.loads(gzip.decompress(res.content).decode("utf-8"))
+        except (OSError, EOFError, json.JSONDecodeError):
+            return res.json()
+
+
+# --- Parsing ----------------------------------------------------------------
+
+def parse_date(ms_date_str):
+    match = re.search(r"/Date\((\d+)", ms_date_str or "")
+    if match:
+        return datetime.fromtimestamp(int(match.group(1)) / 1000, UTC).date()
+    return None
+
+
+def parse_performances(match_json: dict) -> dict[int, dict]:
+    """Combine a scorecard's batting, bowling and fielding rows per player.
+
+    Returns {player_id: {column: value}} ready for PlayerPerformance.
+    """
+    perfs = defaultdict(lambda: {
+        "batting_runs": 0, "batting_balls": 0, "batting_fours": 0, "batting_sixes": 0,
+        "dismissal_text": None, "bowling_balls": 0, "bowling_runs": 0,
+        "bowling_wickets": 0, "bowling_dotballs": 0, "fielding_catches": 0,
+        "fielding_stumpings": 0, "fielding_runouts": 0, "team_name": "", "is_home": False,
+    })
+
+    for team in match_json.get("MatchTeams", []):
+        team_name = team.get("team_name", "")
+        is_home = team.get("is_home", False)
+
+        for innings in team.get("Innings", []):
+            for perf in innings.get("PlayerPerfs", []):
+                player_id = perf.get("player_id")
+                if not player_id:
+                    continue
+
+                perf_type = perf.get("__type", "")
+                p = perfs[player_id]
+
+                # Batting rows sit under the player's own team; bowling and
+                # fielding rows sit under the batting side's innings.
+                if "Batting" in perf_type:
+                    p["team_name"] = team_name
+                    p["is_home"] = is_home
+                    p["batting_runs"] += perf.get("runs") or 0
+                    p["batting_balls"] += perf.get("balls") or 0
+                    p["batting_fours"] += perf.get("fours") or 0
+                    p["batting_sixes"] += perf.get("sixes") or 0
+                    p["dismissal_text"] = perf.get("dismissal_text") or None
+                elif "Bowling" in perf_type:
+                    p["bowling_balls"] += overs_to_balls(perf.get("overs"))
+                    p["bowling_runs"] += perf.get("runs") or 0
+                    p["bowling_wickets"] += perf.get("wickets") or 0
+                    p["bowling_dotballs"] += perf.get("dot_balls") or 0
+                elif "Fielding" in perf_type:
+                    p["fielding_catches"] += (perf.get("catches") or 0) + (perf.get("catches_wk") or 0)
+                    p["fielding_stumpings"] += perf.get("stumpings") or 0
+                    p["fielding_runouts"] += (perf.get("run_outs_a") or 0) + (perf.get("run_outs_u") or 0)
+
+    result = {}
+    for player_id, values in perfs.items():
+        values = dict(values)
+        values["bowling_overs"] = balls_to_overs(values.pop("bowling_balls"))
+        result[player_id] = values
+    return result
+
+
+# --- Saving -----------------------------------------------------------------
+
+def save_scorecard(db: Session, match_json: dict, result_id: int) -> str | None:
+    """Insert or update a match, its players and their performances.
+
+    Returns the match's season name, or None if the scorecard has no match id.
+    """
+    match_id = match_json.get("match_id")
+    if not match_id:
+        return None
+
+    match = db.get(Match, match_id)
+    if match is None:
+        match = Match(id=match_id, result_id=result_id)
+        db.add(match)
+    match.match_date = parse_date(match_json.get("date1"))
+    match.home_team = match_json.get("home_name", "")
+    match.away_team = match_json.get("away_name", "")
+    match.venue = match_json.get("venue_name", "")
+    match.grade = match_json.get("grade_name", "")
+    match.season = str(match_json.get("season_name", "") or "")
+
+    for team in match_json.get("MatchTeams", []):
+        team_name = team.get("team_name")
+        for member in team.get("TeamMembers", []):
+            external_id = member.get("player_id")
+            name = member.get("player_name3") or member.get("player_name")
+            if not external_id or not name:
+                continue
+            player = db.query(Player).filter_by(external_id=external_id).first()
+            if player is None:
+                db.add(Player(name=name, external_id=external_id, team=team_name,
+                              profile_image_url=member.get("profile_image_url")))
+            elif team_name:
+                player.team = team_name  # follow players who move club
+    db.flush()
+
+    for player_id, values in parse_performances(match_json).items():
+        existing = db.query(PlayerPerformance).filter_by(match_id=match_id, player_id=player_id).first()
+        if existing:
+            for column, value in values.items():
+                setattr(existing, column, value)
+        else:
+            db.add(PlayerPerformance(match_id=match_id, player_id=player_id, **values))
+
+    db.commit()
+    return match.season
+
+
+def _cache_path(cache_dir: Path, result_id: int) -> Path:
+    return cache_dir / f"{result_id}.json"
+
+
+@dataclass
+class LoadSummary:
+    found: int = 0
+    loaded: int = 0
+    skipped: int = 0
+    failed: list[int] = field(default_factory=list)
+    seasons: set[str] = field(default_factory=set)
+
+
+def load_season(db: Session, client, season_id: int, *, refresh: bool = False,
+                cache_dir: Path = CACHE_DIR, delay: float = DELAY, log=print) -> LoadSummary:
+    """Download and save a season's results. Already-loaded results are skipped
+    unless refresh is set. Raises TokenRejected if the token stops working."""
+    summary = LoadSummary()
+    result_ids = client.result_ids(season_id)
+    summary.found = len(result_ids)
+    known = {rid for (rid,) in db.query(Match.result_id)}
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    for result_id in result_ids:
+        if result_id in known and not refresh:
+            summary.skipped += 1
+            continue
+        try:
+            match_id = client.match_id(result_id)
+            if not match_id:
+                log(f"[!] No match found for result {result_id}")
+                summary.failed.append(result_id)
+                continue
+            scorecard = client.scorecard(match_id)
+            _cache_path(cache_dir, result_id).write_text(json.dumps(scorecard), encoding="utf-8")
+            season = save_scorecard(db, scorecard, result_id)
+            if season is None:
+                summary.failed.append(result_id)
+                continue
+            summary.loaded += 1
+            summary.seasons.add(season)
+            log(f"Loaded result {result_id} (match {match_id})")
+        except TokenRejected:
+            db.rollback()
+            raise
+        except Exception as e:  # one bad scorecard should not stop the run
+            db.rollback()
+            summary.failed.append(result_id)
+            log(f"[!] Result {result_id} failed: {e}")
+        if delay:
+            time.sleep(delay)
+    return summary
+
+
+def load_from_cache(db: Session, cache_dir: Path = CACHE_DIR, log=print) -> LoadSummary:
+    """Re-process every saved scorecard without going online."""
+    summary = LoadSummary()
+    files = sorted(cache_dir.glob("*.json")) if cache_dir.exists() else []
+    summary.found = len(files)
+    for path in files:
+        try:
+            season = save_scorecard(db, json.loads(path.read_text(encoding="utf-8")), int(path.stem))
+            if season is None:
+                summary.failed.append(int(path.stem))
+            else:
+                summary.loaded += 1
+                summary.seasons.add(season)
+        except Exception as e:
+            db.rollback()
+            summary.failed.append(int(path.stem))
+            log(f"[!] {path.name} failed: {e}")
+    return summary
+
+
+# --- Command line -----------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv(REPO_ROOT / ".env")
+    parser = argparse.ArgumentParser(description="Load match scorecards into the database.")
+    parser.add_argument("--season-id", type=int, default=os.environ.get("PLAY_CRICKET_SEASON_ID"),
+                        help="Play-Cricket season id (2025 is 258). Defaults to PLAY_CRICKET_SEASON_ID.")
+    parser.add_argument("--refresh", action="store_true",
+                        help="Download matches already in the database again (picks up corrections).")
+    parser.add_argument("--offline", action="store_true",
+                        help="Re-process saved scorecards in data/scorecards without going online.")
+    args = parser.parse_args(argv)
+
+    init_db()
+    db = SessionLocal()
+    try:
+        if args.offline:
+            summary = load_from_cache(db)
+        else:
+            if not args.season_id:
+                parser.error("give --season-id or set PLAY_CRICKET_SEASON_ID")
+            token = os.environ.get("PLAY_CRICKET_API_TOKEN", "")
+            if not token:
+                print("Set PLAY_CRICKET_API_TOKEN in .env or the environment (see .env.example).")
+                return 2
+            try:
+                summary = load_season(db, ResultsClient(token), int(args.season_id), refresh=args.refresh)
+            except TokenRejected as e:
+                print(f"\n{e}")
+                return 2
+
+        for season in sorted(summary.seasons):
+            recalculate_player_stats(db, season=season)
+
+        print(f"\nResults found: {summary.found}, loaded: {summary.loaded}, "
+              f"already loaded: {summary.skipped}, failed: {len(summary.failed)}")
+        if summary.failed:
+            print("Failed result ids: " + ", ".join(map(str, summary.failed)))
+        if summary.seasons:
+            print(f"Player points recalculated for season(s): {', '.join(sorted(summary.seasons))}")
+        return 1 if summary.failed else 0
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

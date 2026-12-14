@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.load_matches_shared_token import parse_performances
+from app.loader import parse_performances
 from app.scoring import _dismissal_kind
 
 FIXTURE = Path(__file__).parent / "fixtures" / "match_sample.json"
@@ -60,3 +60,135 @@ def test_did_not_bat_has_no_batting_numbers(perfs):
     for p in perfs.values():
         if p["dismissal_text"] == "dnb":
             assert p["batting_runs"] == p["batting_balls"] == 0
+
+
+# --- Loading a season (with a fake results site) ---
+
+import copy  # noqa: E402
+
+from app import loader  # noqa: E402
+from app.models import Match, Player, PlayerPerformance  # noqa: E402
+
+
+class FakeClient:
+    """Stands in for the results site: result id N maps to match id N."""
+
+    def __init__(self, scorecards, reject_after=None, broken=()):
+        self.scorecards = scorecards          # {result_id: scorecard json}
+        self.reject_after = reject_after      # raise TokenRejected after this many scorecards
+        self.broken = set(broken)
+        self.fetched = []
+
+    def result_ids(self, season_id):
+        return sorted(self.scorecards)
+
+    def match_id(self, result_id):
+        return result_id
+
+    def scorecard(self, match_id):
+        if self.reject_after is not None and len(self.fetched) >= self.reject_after:
+            raise loader.TokenRejected("token expired")
+        self.fetched.append(match_id)
+        if match_id in self.broken:
+            raise ValueError("bad scorecard")
+        return self.scorecards[match_id]
+
+
+def _cards(match_json, ids):
+    cards = {}
+    for i in ids:
+        card = copy.deepcopy(match_json)
+        card["match_id"] = i
+        cards[i] = card
+    return cards
+
+
+def _load(db, client, tmp_path, **kw):
+    return loader.load_season(db, client, 258, cache_dir=tmp_path, delay=0, log=lambda *_: None, **kw)
+
+
+def test_load_season_saves_matches_and_caches(db, match_json, tmp_path):
+    summary = _load(db, FakeClient(_cards(match_json, [1, 2])), tmp_path)
+    assert (summary.found, summary.loaded, summary.skipped) == (2, 2, 0)
+    assert db.query(Match).count() == 2
+    assert db.query(Player).count() == 22
+    assert db.query(PlayerPerformance).count() == 44
+    assert summary.seasons == {match_json["season_name"]}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["1.json", "2.json"]
+
+
+def test_second_run_only_fetches_new_results(db, match_json, tmp_path):
+    _load(db, FakeClient(_cards(match_json, [1, 2])), tmp_path)
+    client = FakeClient(_cards(match_json, [1, 2, 3]))
+    summary = _load(db, client, tmp_path)
+    assert client.fetched == [3]
+    assert (summary.loaded, summary.skipped) == (1, 2)
+
+
+def test_refresh_refetches_and_updates(db, match_json, tmp_path):
+    _load(db, FakeClient(_cards(match_json, [1])), tmp_path)
+    cards = _cards(match_json, [1])
+    batter = next(p for p in cards[1]["MatchTeams"][0]["Innings"][0]["PlayerPerfs"]
+                  if p["__type"].startswith("Batting") and p["runs"])
+    batter["runs"] += 100   # a scorecard correction
+    client = FakeClient(cards)
+    _load(db, client, tmp_path, refresh=True)
+    assert client.fetched == [1]
+    perf = db.query(PlayerPerformance).filter_by(match_id=1, player_id=batter["player_id"]).one()
+    assert perf.batting_runs == batter["runs"]
+    assert db.query(PlayerPerformance).count() == 22   # updated, not duplicated
+
+
+def test_expired_token_stops_the_run_but_keeps_earlier_matches(db, match_json, tmp_path):
+    with pytest.raises(loader.TokenRejected):
+        _load(db, FakeClient(_cards(match_json, [1, 2, 3]), reject_after=1), tmp_path)
+    assert [m.id for m in db.query(Match)] == [1]
+
+
+def test_one_bad_scorecard_does_not_stop_the_run(db, match_json, tmp_path):
+    summary = _load(db, FakeClient(_cards(match_json, [1, 2, 3]), broken=[2]), tmp_path)
+    assert summary.failed == [2] and summary.loaded == 2
+    assert sorted(m.id for m in db.query(Match)) == [1, 3]
+
+
+def test_player_team_follows_latest_match(db, match_json, tmp_path):
+    _load(db, FakeClient(_cards(match_json, [1])), tmp_path)
+    cards = _cards(match_json, [2])
+    team = cards[2]["MatchTeams"][0]
+    team["team_name"] = "New Club"
+    _load(db, FakeClient(cards), tmp_path)
+    moved = team["TeamMembers"][0]["player_id"]
+    assert db.query(Player).filter_by(external_id=moved).one().team == "New Club"
+
+
+def test_offline_reprocesses_cached_scorecards(db, match_json, tmp_path):
+    _load(db, FakeClient(_cards(match_json, [1, 2])), tmp_path)
+    db.query(PlayerPerformance).delete()
+    db.commit()
+    summary = loader.load_from_cache(db, tmp_path, log=lambda *_: None)
+    assert summary.loaded == 2
+    assert db.query(PlayerPerformance).count() == 44
+
+
+class _Response:
+    def __init__(self, status):
+        self.status_code = status
+
+    def raise_for_status(self):
+        raise AssertionError("should not get here")
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_client_turns_auth_errors_into_token_rejected(monkeypatch, status):
+    client = loader.ResultsClient("old-token")
+    monkeypatch.setattr(client.session, "get", lambda *a, **kw: _Response(status))
+    with pytest.raises(loader.TokenRejected, match="fresh"):
+        client.match_id(123)
+
+
+def test_main_without_token_exits_cleanly(monkeypatch, capsys):
+    monkeypatch.setattr(loader, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setattr(loader, "init_db", lambda: None)
+    monkeypatch.delenv("PLAY_CRICKET_API_TOKEN", raising=False)
+    assert loader.main(["--season-id", "258"]) == 2
+    assert "PLAY_CRICKET_API_TOKEN" in capsys.readouterr().out

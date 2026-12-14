@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from app.models import Player, PlayerPerformance
+from app.models import Match, Player, PlayerPerformance
 
 # --- Points table -----------------------------------------------------------
 # Change the game's rules here and nowhere else.
@@ -55,7 +55,12 @@ RUN_OUT = 10
 
 MIN_COST = 6.0
 MAX_COST = 15.0
-DEFAULT_COST = MIN_COST  # players with no performances yet
+# Players need this many matches in the pricing season to be priced on form.
+MIN_MATCHES_FOR_PRICE = 3
+# Price for anyone with fewer matches, and for new players found mid-season.
+# Mid-range on purpose, so an unknown player is not an obvious bargain.
+NEW_PLAYER_COST = 7.5
+DEFAULT_COST = NEW_PLAYER_COST  # used wherever a player has no price yet
 
 # Dismissal texts on the scorecard that mean the batter batted and was not out.
 NOT_OUT_DISMISSALS = ("no", "not out", "rtno")
@@ -188,11 +193,33 @@ def score_performance(p: PlayerPerformance) -> Score:
     return s
 
 
-def player_leaderboard(db: Session) -> list[dict]:
-    """Every player's points, match by match, best first."""
+def latest_season(db: Session) -> str | None:
+    """The most recent season with matches loaded."""
+    row = (
+        db.query(Match.season)
+        .filter(Match.season.isnot(None), Match.season != "")
+        .order_by(Match.match_date.desc())
+        .first()
+    )
+    return row[0] if row else None
+
+
+def _season_performances(db: Session, season: str | None):
+    query = db.query(PlayerPerformance).join(Match, PlayerPerformance.match_id == Match.id)
+    if season is not None:
+        query = query.filter(Match.season == season)
+    return query.all()
+
+
+def player_leaderboard(db: Session, season: str | None = None) -> list[dict]:
+    """Every player's points, match by match, best first.
+
+    Defaults to the latest season loaded.
+    """
+    season = season or latest_season(db)
     players: dict[str, dict] = {}
 
-    for p in db.query(PlayerPerformance).all():
+    for p in _season_performances(db, season):
         name = p.player.name if p.player else f"ID {p.player_id}"
         score = score_performance(p)
         entry = players.setdefault(name, {"player": name, "points": 0, "matches": []})
@@ -220,35 +247,62 @@ def scale_costs(avg_points: dict[int, float]) -> dict[int, float]:
     }
 
 
-def recalculate_player_stats(db: Session) -> int:
-    """Store total points, a points breakdown and a cost on every player.
-
-    Cost is based on average points per match, so a player is not priced up
-    just for having played more games. Returns the number of players updated.
-    """
+def _season_totals(db: Session, season: str | None):
     totals: dict[int, int] = defaultdict(int)
     matches: dict[int, int] = defaultdict(int)
     breakdowns: dict[int, list[str]] = defaultdict(list)
-
-    for p in db.query(PlayerPerformance).all():
+    for p in _season_performances(db, season):
         if p.player_id is None:
             continue
         score = score_performance(p)
         totals[p.player_id] += score.points
         matches[p.player_id] += 1
         if score.details:
-            date = p.match.match_date if p.match else ""
-            breakdowns[p.player_id].append(f"{date}: {score.points} pts ({', '.join(score.details)})")
+            breakdowns[p.player_id].append(
+                f"{p.match.match_date}: {score.points} pts ({', '.join(score.details)})"
+            )
+    return totals, matches, breakdowns
 
-    costs = scale_costs({pid: totals[pid] / matches[pid] for pid in totals})
 
-    updated = 0
-    for player in db.query(Player).all():
+def recalculate_player_stats(db: Session, season: str | None = None) -> int:
+    """Store each player's points and breakdown for a season.
+
+    Defaults to the latest season loaded. Prices are left alone: they are set
+    once per season with set_prices, so they do not move with hindsight.
+    Returns the number of players updated.
+    """
+    season = season or latest_season(db)
+    totals, _, breakdowns = _season_totals(db, season)
+
+    players = db.query(Player).all()
+    for player in players:
         pid = player.external_id
         player.total_points = totals.get(pid, 0)
         player.points_breakdown = "; ".join(breakdowns.get(pid, []))
-        player.cost = costs.get(pid, DEFAULT_COST)
-        updated += 1
-
     db.commit()
-    return updated
+    return len(players)
+
+
+def set_prices(db: Session, based_on_season: str) -> dict:
+    """Price every player from their average points per match in a season.
+
+    Run this before a season starts, based on the previous season. Players
+    with fewer than MIN_MATCHES_FOR_PRICE matches that season get
+    NEW_PLAYER_COST.
+    """
+    totals, matches, _ = _season_totals(db, based_on_season)
+    averages = {
+        pid: totals[pid] / n for pid, n in matches.items() if n >= MIN_MATCHES_FOR_PRICE
+    }
+    costs = scale_costs(averages)
+
+    players = db.query(Player).all()
+    for player in players:
+        player.cost = costs.get(player.external_id, NEW_PLAYER_COST)
+    db.commit()
+    return {
+        "based_on_season": based_on_season,
+        "players": len(players),
+        "priced_on_form": sum(1 for p in players if p.external_id in costs),
+        "new_player_price": NEW_PLAYER_COST,
+    }

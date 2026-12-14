@@ -74,7 +74,7 @@ def test_league_page_escapes_team_names(client, season):
 def test_players_default_cost(client, db):
     db.add(Player(name="B", external_id=2))
     db.commit()
-    assert client.get("/players").json()["players"][0]["cost"] == 6.0
+    assert client.get("/players").json()["players"][0]["cost"] == 7.5
 
 
 # --- Teams ---
@@ -159,6 +159,9 @@ def test_admin_recalculate_and_generate(client, db, monkeypatch):
     res = client.post("/admin/recalculate", headers=headers)
     assert res.status_code == 200 and "1 players" in res.json()["message"]
 
+    res = client.post("/admin/prices", headers=headers, json={"based_on_season": "2025"})
+    assert res.status_code == 200 and res.json()["players"] == 1
+
     res = client.post("/admin/gameweeks", headers=headers,
                       json={"season": "2026", "first_day": "2026-04-27", "weeks": 2})
     assert res.status_code == 201 and len(res.json()["created"]) == 2
@@ -166,3 +169,22 @@ def test_admin_recalculate_and_generate(client, db, monkeypatch):
     res = client.post("/admin/gameweeks", headers=headers,
                       json={"season": "2026", "first_day": "2026-04-28", "weeks": 1})
     assert res.status_code == 400
+
+
+def test_admin_prices_needs_token(client, monkeypatch):
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    assert client.post("/admin/prices", json={"based_on_season": "2025"}).status_code == 403
+
+
+def test_standings_by_season(client, clock, db):
+    make_players(db)
+    game.generate_gameweeks(db, "2025", date(2025, 4, 28), 1)
+    game.generate_gameweeks(db, "2026", date(2026, 4, 27), 1)
+    create(client)
+    add_runs(db, 1, 10, date(2025, 4, 29), match_id=1)
+    clock.now = datetime(2026, 4, 1)   # between seasons: next deadline is 2026
+
+    assert client.get("/standings").json()["season"] == "2026"
+    assert client.get("/standings").json()["standings"][0]["points"] == 0
+    old = client.get("/standings?season=2025").json()
+    assert old["season"] == "2025" and old["standings"][0]["points"] == 20  # captain

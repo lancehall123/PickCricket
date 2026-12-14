@@ -28,17 +28,36 @@ Copy `.env.example` to `.env` (git ignores it) and paste the value in:
 PLAY_CRICKET_API_TOKEN=<value>
 ```
 
-Then run:
+Then load a season (Play-Cricket season id; 2025 is 258):
 
 ```bash
-python app/load_matches_shared_token.py
+python -m app.loader --season-id 258
 ```
 
-The token expires from time to time. If requests start failing with 401 or
-403, copy a fresh one into `.env`.
+- Matches already in the database are skipped, so re-run it during the season
+  to pick up new results. Add `--refresh` to re-download everything, for
+  example after scorecard corrections.
+- Each scorecard is saved under `data/scorecards/` (not committed). After a
+  change to how scorecards are read, `python -m app.loader --offline`
+  re-processes them without going online or needing a token.
+- If the token has expired the loader stops and says so. Copy a fresh one into
+  `.env` and run it again; it carries on where it stopped.
+- Set `PLAY_CRICKET_SEASON_ID` in `.env` to skip typing `--season-id`.
 
-This creates or updates `app/fantasy_cricket.db`, a local SQLite file that is
-not committed.
+The data goes into `app/fantasy_cricket.db`, a local SQLite file that is not
+committed. Loading recalculates player points but never changes prices.
+
+## Starting a new season
+
+1. Load last season's results, if they are not loaded already.
+2. Set prices from last season's form:
+   `POST /admin/prices` with `{"based_on_season": "2025"}`.
+   Players with fewer than 3 matches that season, and anyone new, cost 7.5.
+3. Create the gameweeks: `POST /admin/gameweeks` with
+   `{"season": "2026", "first_day": "<first Monday>", "weeks": 20}`.
+4. Open `/team-selection` to players.
+5. During the season, run the loader with the new season's id after each
+   round of matches. Prices stay fixed; points and the league table update.
 
 ## Run locally
 
@@ -55,12 +74,12 @@ Pages:
 JSON API (interactive docs at `/docs`):
 
 - `GET /players`, `GET /players/{id}`: players with cost and points
-- `GET /leaderboard`: player points by match
+- `GET /leaderboard?season=2025`: player points by match (default: latest season)
 - `GET /gameweeks`: gameweeks, deadlines and which are locked
 - `POST /teams`: create a team; returns a private edit token
 - `GET /teams/{id}`: a team's locked gameweeks and points (send `X-Team-Token` to also see the current XI)
 - `PUT /teams/{id}/selection`: change a team (needs `X-Team-Token`)
-- `GET /standings`: fantasy league table
+- `GET /standings?season=2025`: fantasy league table (default: current season)
 
 ## How the game works
 
@@ -81,15 +100,20 @@ Admin endpoints need `ADMIN_TOKEN` set in `.env` and the same value sent in an
 
 - `POST /admin/gameweeks` with `{"season": "2026", "first_day": "2026-04-27", "weeks": 20}`:
   create the season's gameweeks (`first_day` must be a Monday)
-- `POST /admin/recalculate`: recalculate player points and costs
+- `POST /admin/prices` with `{"based_on_season": "2025"}`: set every player's price
+  from that season's average points per match
+- `POST /admin/recalculate` with optional `{"season": "2026"}`: recalculate
+  player points (the loader does this for you)
 
 ## Scoring
 
 All points rules and the player price range live at the top of
 [app/scoring.py](app/scoring.py). After changing them, recalculate stored
-totals and costs with `POST /admin/recalculate`.
+points with `POST /admin/recalculate`.
 
-Player cost is based on average points per match, scaled from 6.0 to 15.0.
+Prices are set once per season with `POST /admin/prices`, from average points
+per match in a chosen season, scaled from 6.0 to 15.0. They do not change
+during the season.
 
 ## Tests
 

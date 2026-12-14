@@ -7,3 +7,4 @@ __pycache__
 *.db
 result_ids_*.txt
 /[0-9]*.json
+data

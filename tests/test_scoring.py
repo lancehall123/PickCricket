@@ -4,12 +4,14 @@ import pytest
 
 from app.models import Match, Player, PlayerPerformance
 from app.scoring import (
-    DEFAULT_COST,
+    NEW_PLAYER_COST,
     balls_to_overs,
+    latest_season,
     overs_to_balls,
     player_leaderboard,
     recalculate_player_stats,
     scale_costs,
+    set_prices,
     score_performance,
 )
 
@@ -167,36 +169,73 @@ def test_scale_costs_empty():
 # --- Database ---
 
 def _seed(db):
+    """Star: 74 pts in 3 matches of 2025. Steady: 20 a match in 3 matches.
+    Newcomer: one 2025 match. Everyone has a 2024 match worth 6 pts."""
     db.add_all([
         Player(name="Star", external_id=1),
         Player(name="Steady", external_id=2),
         Player(name="Newcomer", external_id=3),
-        Match(id=10, result_id=100, match_date=date(2025, 5, 1)),
-        Match(id=11, result_id=101, match_date=date(2025, 5, 8)),
+        Match(id=1, result_id=1, match_date=date(2024, 6, 1), season="2024"),
+    ] + [
+        Match(id=10 + i, result_id=100 + i, match_date=date(2025, 5, 1 + 7 * i), season="2025")
+        for i in range(3)
     ])
     db.commit()
-    db.add_all([
-        PlayerPerformance(match_id=10, player_id=1, batting_runs=60, batting_balls=60, dismissal_text="b X"),
-        PlayerPerformance(match_id=10, player_id=2, batting_runs=20, batting_balls=30, dismissal_text="b X"),
-        PlayerPerformance(match_id=11, player_id=2, batting_runs=20, batting_balls=30, dismissal_text="b X"),
-    ])
+    rows = []
+    for pid in (1, 2, 3):
+        rows.append(PlayerPerformance(match_id=1, player_id=pid, batting_runs=6, batting_balls=6, dismissal_text="b X"))
+    for i in range(3):
+        rows.append(PlayerPerformance(match_id=10 + i, player_id=1, batting_runs=60, batting_balls=60, dismissal_text="b X"))
+        rows.append(PlayerPerformance(match_id=10 + i, player_id=2, batting_runs=20, batting_balls=30, dismissal_text="b X"))
+    rows.append(PlayerPerformance(match_id=10, player_id=3, batting_runs=99, batting_balls=50, dismissal_text="b X"))
+    db.add_all(rows)
     db.commit()
 
 
-def test_recalculate_player_stats(db):
+def _players(db):
+    return [db.query(Player).filter_by(external_id=i).one() for i in (1, 2, 3)]
+
+
+def test_latest_season(db):
     _seed(db)
-    assert recalculate_player_stats(db) == 3
-    star, steady, newcomer = (db.query(Player).filter_by(external_id=i).one() for i in (1, 2, 3))
+    assert latest_season(db) == "2025"
 
-    assert star.total_points == 74       # 60 + fifty 10 + SR 100 4
-    assert steady.total_points == 40     # 20 per match, twice
-    assert newcomer.total_points == 0
 
-    # Priced on average per match: Star 74, Steady 20
-    assert star.cost == 15.0
-    assert steady.cost == 6.0
-    assert newcomer.cost == DEFAULT_COST
+def test_recalculate_counts_only_one_season(db):
+    _seed(db)
+    assert recalculate_player_stats(db) == 3        # defaults to 2025
+    star, steady, newcomer = _players(db)
+    assert star.total_points == 3 * 74              # 60 + fifty 10 + SR 100 4
+    assert steady.total_points == 3 * 20
+    assert newcomer.total_points == 99 + 10 + 8     # 99 + fifty + SR 198
     assert "2025-05-01: 74 pts" in star.points_breakdown
+
+    recalculate_player_stats(db, season="2024")
+    assert _players(db)[0].total_points == 6
+
+
+def test_recalculate_leaves_prices_alone(db):
+    _seed(db)
+    _players(db)[0].cost = 9.9
+    db.commit()
+    recalculate_player_stats(db)
+    assert _players(db)[0].cost == 9.9
+
+
+def test_set_prices_from_a_season(db):
+    _seed(db)
+    result = set_prices(db, "2025")
+    star, steady, newcomer = _players(db)
+    assert star.cost == 15.0 and steady.cost == 6.0
+    # Only one 2025 match: priced as a new player despite a big score
+    assert newcomer.cost == NEW_PLAYER_COST
+    assert result["priced_on_form"] == 2
+
+
+def test_set_prices_with_no_data_gives_everyone_new_player_price(db):
+    _seed(db)
+    set_prices(db, "1999")
+    assert {p.cost for p in _players(db)} == {NEW_PLAYER_COST}
 
 
 def test_player_leaderboard_matches_stored_totals(db):
@@ -204,7 +243,7 @@ def test_player_leaderboard_matches_stored_totals(db):
     recalculate_player_stats(db)
     board = player_leaderboard(db)
 
-    assert [e["player"] for e in board] == ["Star", "Steady"]
+    assert [e["player"] for e in board] == ["Star", "Newcomer", "Steady"]
     for entry in board:
         stored = db.query(Player).filter_by(name=entry["player"]).one().total_points
         assert entry["points"] == stored == sum(m["points"] for m in entry["matches"])

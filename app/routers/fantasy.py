@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app import game
 from app.database import get_db
 from app.models import FantasyTeam, Gameweek, GameweekSelection
-from app.scoring import recalculate_player_stats
+from app.scoring import recalculate_player_stats, set_prices
 from app.security import require_admin
 
 router = APIRouter()
@@ -27,6 +27,14 @@ class Selection(BaseModel):
 
 class CreateTeam(Selection):
     name: str = Field(max_length=50)
+
+
+class Recalculate(BaseModel):
+    season: str | None = None
+
+
+class SetPrices(BaseModel):
+    based_on_season: str
 
 
 class GenerateGameweeks(BaseModel):
@@ -63,8 +71,12 @@ def _current_picks(team: FantasyTeam) -> list[dict]:
 
 
 @router.get("/gameweeks")
-def list_gameweeks(db: Session = Depends(get_db), now: datetime = Depends(get_now)):
-    gws = db.query(Gameweek).order_by(Gameweek.deadline).all()
+def list_gameweeks(season: str | None = None, db: Session = Depends(get_db),
+                   now: datetime = Depends(get_now)):
+    query = db.query(Gameweek)
+    if season:
+        query = query.filter(Gameweek.season == season)
+    gws = query.order_by(Gameweek.deadline).all()
     upcoming = game.next_gameweek(db, now)
     return {
         "next_gameweek": _gameweek_json(upcoming, now) if upcoming else None,
@@ -133,8 +145,10 @@ def update_team(team_id: int, req: Selection, db: Session = Depends(get_db),
 
 
 @router.get("/standings")
-def get_standings(db: Session = Depends(get_db), now: datetime = Depends(get_now)):
-    return {"standings": game.standings(db, now)}
+def get_standings(season: str | None = None, db: Session = Depends(get_db),
+                  now: datetime = Depends(get_now)):
+    season = season or game.current_season(db, now)
+    return {"season": season, "standings": game.standings(db, now, season)}
 
 
 @admin.post("/gameweeks", status_code=201)
@@ -148,6 +162,13 @@ def generate_gameweeks(req: GenerateGameweeks, db: Session = Depends(get_db),
 
 
 @admin.post("/recalculate")
-def recalculate(db: Session = Depends(get_db)):
-    updated = recalculate_player_stats(db)
-    return {"message": f"Points and costs updated for {updated} players"}
+def recalculate(req: Recalculate | None = None, db: Session = Depends(get_db)):
+    """Recalculate player points for a season (default: the latest loaded)."""
+    updated = recalculate_player_stats(db, season=req.season if req else None)
+    return {"message": f"Points updated for {updated} players"}
+
+
+@admin.post("/prices")
+def prices(req: SetPrices, db: Session = Depends(get_db)):
+    """Set every player's price from a season's form. Run before a season starts."""
+    return set_prices(db, req.based_on_season)

@@ -15,7 +15,7 @@
   </style>
 </head>
 <body>
-  <h1>League table</h1>
+  <h1>League table{% if season %}: {{ season }}{% endif %}</h1>
   <p><a href="/team-selection">Pick a team</a></p>
   {% if not table %}
     <p>No teams yet.</p>
