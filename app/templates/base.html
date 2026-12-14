@@ -30,7 +30,7 @@
     </div>
   </header>
   <main>
-    {% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
+    {% if flash and not flash.where %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   <footer>Fantasy cricket for Isle of Man club cricket. Deadlines are in Isle of Man time.</footer>

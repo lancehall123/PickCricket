@@ -370,3 +370,18 @@ def test_non_admin_cannot_paste_scorecards(client, monkeypatch):
     signup(client)
     res = client.post("/admin/scorecard", data={"result": "1", "scorecard": "{}", "csrf": csrf_of(client, "/account")})
     assert res.status_code == 403
+
+
+def test_scorecard_message_shows_beside_the_form(client, db, tmp_path, monkeypatch):
+    from pathlib import Path
+    from app import loader
+    monkeypatch.setattr(loader, "CACHE_DIR", tmp_path)
+    fixture = (Path(__file__).parent / "fixtures" / "match_sample.json").read_text(encoding="utf-8")
+    _make_admin(db, client)
+    res = client.post("/admin/scorecard", data={"result": "7668878", "scorecard": fixture,
+                                                "csrf": csrf_of(client, "/admin")})
+    html = res.text
+    form_at = html.index('id="scorecard"')
+    message_at = html.index("Saved Home CC v Away CC")
+    assert message_at > form_at          # inside the form, where the page scrolls to
+    assert html.count("Saved Home CC v Away CC") == 1

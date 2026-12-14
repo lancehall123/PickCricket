@@ -6,6 +6,7 @@
 
 <form class="card" id="scorecard" method="post" action="/admin/scorecard">
   <h2>Add a scorecard</h2>
+  {% if flash and flash.where == "scorecard" %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
   <ol class="muted">
     <li>Open the match result in your browser (a link ending in <code>/website/results/</code> and a number) and wait for it to load.</li>
     <li>Press F12, open the <strong>Network</strong> tab and type <code>matches</code> in its filter box. Reload the page if the list is empty.</li>

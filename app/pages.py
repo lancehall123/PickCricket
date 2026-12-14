@@ -41,8 +41,9 @@ def render(request: Request, name: str, user: User | None, **context) -> HTMLRes
     })
 
 
-def flash(request: Request, message: str, kind: str = "ok") -> None:
-    request.session["flash"] = {"message": message, "kind": kind}
+def flash(request: Request, message: str, kind: str = "ok", where: str = "") -> None:
+    """Show a message on the next page: at the top, or inside the section `where`."""
+    request.session["flash"] = {"message": message, "kind": kind, "where": where}
 
 
 def redirect(url: str) -> RedirectResponse:
@@ -284,11 +285,11 @@ def admin_scorecard(request: Request, result: str = Form(""), scorecard: str = F
     try:
         r = loader.import_pasted_scorecard(db, scorecard, result)
     except loader.ScorecardError as e:
-        flash(request, str(e), "error")
+        flash(request, str(e), "error", where="scorecard")
         return redirect("/admin#scorecard")
     action = "Updated" if r["updated"] else "Saved"
     flash(request, f"{action} {r['home']} v {r['away']} on {r['date']:%d %b %Y} "
-                   f"(season {r['season']}, {r['players']} players). Points updated.")
+                   f"(season {r['season']}, {r['players']} players). Points updated.", where="scorecard")
     return redirect("/admin#scorecard")
 
 
