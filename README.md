@@ -46,17 +46,48 @@ not committed.
 uvicorn app.main:app --reload
 ```
 
+Pages:
+
+- `/team-selection`: create a team
+- `/teams/{id}/edit?token=...`: change a team (the private link shown on creation)
+- `/league`: league table
+
+JSON API (interactive docs at `/docs`):
+
 - `GET /players`, `GET /players/{id}`: players with cost and points
 - `GET /leaderboard`: player points by match
-- `GET /team-selection`: pick a team
-- `POST /update-player-costs`: recalculate points and costs
-- `POST /fantasy_teams`: create a team (JSON)
+- `GET /gameweeks`: gameweeks, deadlines and which are locked
+- `POST /teams`: create a team; returns a private edit token
+- `GET /teams/{id}`: a team's locked gameweeks and points (send `X-Team-Token` to also see the current XI)
+- `PUT /teams/{id}/selection`: change a team (needs `X-Team-Token`)
+- `GET /standings`: fantasy league table
+
+## How the game works
+
+- The season is split into weekly gameweeks, Monday to Sunday. Each locks at
+  midnight at the start of the Monday, Isle of Man time.
+- Pick 11 players within a budget of 100 and choose a captain, who scores double.
+- Change your team as often as you like before a deadline. At the deadline it
+  locks for that gameweek, and later changes count from the next one.
+- Each locked player scores the points from their matches that week.
+
+Rules (team size, budget, captain multiplier) are at the top of
+[app/game.py](app/game.py).
+
+## Admin
+
+Admin endpoints need `ADMIN_TOKEN` set in `.env` and the same value sent in an
+`X-Admin-Token` header. Without `ADMIN_TOKEN` they are switched off.
+
+- `POST /admin/gameweeks` with `{"season": "2026", "first_day": "2026-04-27", "weeks": 20}`:
+  create the season's gameweeks (`first_day` must be a Monday)
+- `POST /admin/recalculate`: recalculate player points and costs
 
 ## Scoring
 
 All points rules and the player price range live at the top of
 [app/scoring.py](app/scoring.py). After changing them, recalculate stored
-totals and costs with `POST /update-player-costs`.
+totals and costs with `POST /admin/recalculate`.
 
 Player cost is based on average points per match, scaled from 6.0 to 15.0.
 

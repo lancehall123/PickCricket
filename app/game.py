@@ -1,0 +1,261 @@
+"""Fantasy game rules: gameweeks, team selection, locking and team scoring.
+
+How a season works:
+- The season is split into weekly gameweeks. Each has a deadline.
+- A team can be changed freely until a deadline. At the deadline the current
+  XI (and captain) is locked in for that gameweek.
+- Each locked player scores the points from their matches played during that
+  gameweek. The captain scores double.
+
+Locking happens lazily: before a team is changed or scored, every gameweek
+whose deadline has passed gets a copy of the team as it stood. That gives the
+same result as locking at the exact deadline, because a team cannot change
+after a deadline without first being locked.
+"""
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.orm import Session
+
+from app.models import (
+    FantasyTeam,
+    FantasyTeamPlayer,
+    Gameweek,
+    GameweekSelection,
+    Match,
+    Player,
+    PlayerPerformance,
+)
+from app.scoring import DEFAULT_COST, score_performance
+
+TEAM_SIZE = 11
+BUDGET = 100.0
+CAPTAIN_MULTIPLIER = 2
+LOCAL_TZ = ZoneInfo("Europe/Isle_of_Man")
+
+
+class SelectionError(ValueError):
+    """A team selection breaks the rules. The message is safe to show users."""
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+# --- Edit tokens ------------------------------------------------------------
+
+def new_edit_token() -> tuple[str, str]:
+    """Return (token to give the user, hash to store)."""
+    token = secrets.token_urlsafe(24)
+    return token, hash_token(token)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def check_edit_token(team: FantasyTeam, token: str | None) -> bool:
+    if not token or not team.edit_token_hash:
+        return False
+    return secrets.compare_digest(hash_token(token), team.edit_token_hash)
+
+
+# --- Gameweeks --------------------------------------------------------------
+
+def generate_gameweeks(db: Session, season: str, first_day: date, weeks: int) -> list[Gameweek]:
+    """Create weekly gameweeks running Monday to Sunday.
+
+    Each deadline is midnight at the start of the gameweek, Isle of Man time.
+    Gameweeks that already exist for the season are left alone.
+    """
+    if first_day.weekday() != 0:
+        raise ValueError("first_day must be a Monday")
+
+    existing = {gw.number for gw in db.query(Gameweek).filter_by(season=season)}
+    created = []
+    for n in range(1, weeks + 1):
+        if n in existing:
+            continue
+        start = first_day + timedelta(weeks=n - 1)
+        local_deadline = datetime.combine(start, time(0, 0), tzinfo=LOCAL_TZ)
+        gw = Gameweek(
+            season=season,
+            number=n,
+            start_date=start,
+            end_date=start + timedelta(days=6),
+            deadline=local_deadline.astimezone(UTC).replace(tzinfo=None),
+        )
+        db.add(gw)
+        created.append(gw)
+    db.commit()
+    return created
+
+
+def next_gameweek(db: Session, now: datetime) -> Gameweek | None:
+    """The gameweek that changes made now will count for."""
+    return (
+        db.query(Gameweek)
+        .filter(Gameweek.deadline > now)
+        .order_by(Gameweek.deadline)
+        .first()
+    )
+
+
+def locked_gameweeks(db: Session, now: datetime) -> list[Gameweek]:
+    return db.query(Gameweek).filter(Gameweek.deadline <= now).order_by(Gameweek.deadline).all()
+
+
+# --- Selection --------------------------------------------------------------
+
+def validate_selection(db: Session, player_ids: list[int], captain_id: int | None) -> list[Player]:
+    """Check a proposed XI against the rules and return its players."""
+    if len(player_ids) != TEAM_SIZE:
+        raise SelectionError(f"A team must have exactly {TEAM_SIZE} players.")
+    if len(set(player_ids)) != len(player_ids):
+        raise SelectionError("A player can only be picked once.")
+    if captain_id is None:
+        raise SelectionError("Choose a captain.")
+    if captain_id not in player_ids:
+        raise SelectionError("The captain must be one of the selected players.")
+
+    players = db.query(Player).filter(Player.id.in_(player_ids)).all()
+    if len(players) != len(player_ids):
+        raise SelectionError("One or more selected players do not exist.")
+
+    total = sum(p.cost if p.cost is not None else DEFAULT_COST for p in players)
+    if total > BUDGET + 1e-9:
+        raise SelectionError(f"Team costs {total:.1f}, over the budget of {BUDGET:.0f}.")
+    return players
+
+
+def lock_past_gameweeks(db: Session, team: FantasyTeam, now: datetime) -> None:
+    """Copy the team's current XI into every passed gameweek not yet locked.
+
+    Gameweeks whose deadline came before the team existed are skipped.
+    """
+    done = {
+        gw_id
+        for (gw_id,) in db.query(GameweekSelection.gameweek_id).filter_by(team_id=team.id).distinct()
+    }
+    for gw in locked_gameweeks(db, now):
+        if gw.id in done or gw.deadline <= team.created_at:
+            continue
+        for tp in team.players:
+            db.add(GameweekSelection(
+                team_id=team.id, gameweek_id=gw.id,
+                player_id=tp.player_id, is_captain=tp.is_captain,
+            ))
+    db.commit()
+
+
+def create_team(db: Session, name: str, player_ids: list[int], captain_id: int | None,
+                now: datetime) -> tuple[FantasyTeam, str]:
+    """Create a team. Returns the team and its secret edit token."""
+    name = (name or "").strip()
+    if not name:
+        raise SelectionError("Give your team a name.")
+    if len(name) > 50:
+        raise SelectionError("Team names can be at most 50 characters.")
+    validate_selection(db, player_ids, captain_id)
+
+    token, token_hash = new_edit_token()
+    team = FantasyTeam(name=name, created_at=now, edit_token_hash=token_hash)
+    team.players = [
+        FantasyTeamPlayer(player_id=pid, is_captain=(pid == captain_id)) for pid in player_ids
+    ]
+    db.add(team)
+    db.commit()
+    db.refresh(team)
+    return team, token
+
+
+def update_selection(db: Session, team: FantasyTeam, player_ids: list[int],
+                     captain_id: int | None, now: datetime) -> None:
+    """Change the team for the next deadline, locking past gameweeks first."""
+    validate_selection(db, player_ids, captain_id)
+    lock_past_gameweeks(db, team, now)
+    team.players = [
+        FantasyTeamPlayer(player_id=pid, is_captain=(pid == captain_id)) for pid in player_ids
+    ]
+    db.commit()
+
+
+# --- Scoring ----------------------------------------------------------------
+
+@dataclass
+class PlayerWeek:
+    player_id: int
+    name: str
+    is_captain: bool
+    points: int  # after the captain multiplier
+
+
+def _points_by_player(db: Session, gw: Gameweek) -> dict[int, int]:
+    """Fantasy points per player (keyed by Player.id) for a gameweek's matches."""
+    rows = (
+        db.query(PlayerPerformance, Player.id)
+        .join(Match, PlayerPerformance.match_id == Match.id)
+        .join(Player, PlayerPerformance.player_id == Player.external_id)
+        .filter(Match.match_date >= gw.start_date, Match.match_date <= gw.end_date)
+        .all()
+    )
+    totals: dict[int, int] = defaultdict(int)
+    for perf, player_id in rows:
+        totals[player_id] += score_performance(perf).points
+    return totals
+
+
+def team_gameweek_breakdown(db: Session, team_id: int, gw: Gameweek,
+                            points: dict[int, int] | None = None) -> list[PlayerWeek]:
+    if points is None:
+        points = _points_by_player(db, gw)
+    picks = db.query(GameweekSelection).filter_by(team_id=team_id, gameweek_id=gw.id).all()
+    out = []
+    for pick in picks:
+        base = points.get(pick.player_id, 0)
+        out.append(PlayerWeek(
+            player_id=pick.player_id,
+            name=pick.player.name,
+            is_captain=pick.is_captain,
+            points=base * CAPTAIN_MULTIPLIER if pick.is_captain else base,
+        ))
+    return sorted(out, key=lambda p: -p.points)
+
+
+def standings(db: Session, now: datetime) -> list[dict]:
+    """All teams ranked by total points over locked gameweeks."""
+    teams = db.query(FantasyTeam).all()
+    for team in teams:
+        lock_past_gameweeks(db, team, now)
+
+    gameweeks = locked_gameweeks(db, now)
+    weekly: dict[int, dict[int, int]] = defaultdict(dict)  # team -> gw number -> points
+    for gw in gameweeks:
+        points = _points_by_player(db, gw)
+        for team in teams:
+            breakdown = team_gameweek_breakdown(db, team.id, gw, points)
+            if breakdown:
+                weekly[team.id][gw.number] = sum(p.points for p in breakdown)
+
+    table = [
+        {
+            "team_id": team.id,
+            "name": team.name,
+            "points": sum(weekly[team.id].values()),
+            "gameweeks": weekly[team.id],
+        }
+        for team in teams
+    ]
+    table.sort(key=lambda row: (-row["points"], row["name"].lower()))
+    rank = 0
+    for i, row in enumerate(table):
+        if i == 0 or row["points"] != table[i - 1]["points"]:
+            rank = i + 1
+        row["rank"] = rank
+    return table

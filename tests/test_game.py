@@ -1,0 +1,197 @@
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from app import game
+from app.models import GameweekSelection, Player
+from tests.helpers import XI, add_runs, make_players
+
+T0 = datetime(2025, 4, 20, 12, 0)            # before the season
+GW1_START = date(2025, 4, 28)                 # a Monday
+
+
+@pytest.fixture
+def season(db):
+    make_players(db)
+    return game.generate_gameweeks(db, "2025", GW1_START, 3)
+
+
+# --- Gameweeks ---
+
+def test_gameweeks_run_monday_to_sunday(season):
+    gw1, gw2, gw3 = season
+    assert (gw1.start_date, gw1.end_date) == (date(2025, 4, 28), date(2025, 5, 4))
+    assert gw2.start_date == date(2025, 5, 5)
+    assert gw3.number == 3
+
+
+def test_deadline_is_local_midnight_in_utc(season):
+    # Midnight BST on 28 April is 23:00 UTC the day before
+    assert season[0].deadline == datetime(2025, 4, 27, 23, 0)
+
+
+def test_deadline_in_winter_is_gmt(db):
+    gw, = game.generate_gameweeks(db, "test", date(2025, 1, 6), 1)
+    assert gw.deadline == datetime(2025, 1, 6, 0, 0)
+
+
+def test_generate_is_idempotent(db, season):
+    assert game.generate_gameweeks(db, "2025", GW1_START, 4)[0].number == 4
+    assert game.generate_gameweeks(db, "2025", GW1_START, 4) == []
+
+
+def test_first_day_must_be_monday(db):
+    with pytest.raises(ValueError):
+        game.generate_gameweeks(db, "2025", date(2025, 4, 29), 1)
+
+
+def test_next_gameweek(db, season):
+    assert game.next_gameweek(db, T0).number == 1
+    assert game.next_gameweek(db, season[0].deadline).number == 2
+    assert game.next_gameweek(db, season[2].deadline) is None
+
+
+# --- Selection rules ---
+
+@pytest.mark.parametrize("ids,captain,message", [
+    (XI[:10], 1, "exactly 11"),
+    (XI[:10] + [1], 1, "only be picked once"),
+    (XI, None, "Choose a captain"),
+    (XI, 12, "must be one of"),
+    (XI[:10] + [999], 1, "do not exist"),
+])
+def test_invalid_selections(db, season, ids, captain, message):
+    with pytest.raises(game.SelectionError, match=message):
+        game.validate_selection(db, ids, captain)
+
+
+def test_budget_is_enforced(db, season):
+    db.get(Player, 1).cost = 25.0   # 25 + 10 * 8 = 105
+    db.commit()
+    with pytest.raises(game.SelectionError, match="over the budget"):
+        game.validate_selection(db, XI, 1)
+
+
+def test_exactly_on_budget_is_allowed(db, season):
+    db.get(Player, 1).cost = 20.0   # 20 + 10 * 8 = 100
+    db.commit()
+    assert len(game.validate_selection(db, XI, 1)) == 11
+
+
+def test_team_name_required(db, season):
+    with pytest.raises(game.SelectionError, match="name"):
+        game.create_team(db, "   ", XI, 1, T0)
+
+
+# --- Edit tokens ---
+
+def test_edit_token_is_stored_hashed(db, season):
+    team, token = game.create_team(db, "Ducks", XI, 1, T0)
+    assert token not in team.edit_token_hash
+    assert game.check_edit_token(team, token)
+    assert not game.check_edit_token(team, token + "x")
+    assert not game.check_edit_token(team, None)
+
+
+# --- Locking ---
+
+def _locked_ids(db, team, gw):
+    rows = db.query(GameweekSelection).filter_by(team_id=team.id, gameweek_id=gw.id).all()
+    return sorted(r.player_id for r in rows), next((r.player_id for r in rows if r.is_captain), None)
+
+
+def test_changes_after_deadline_do_not_alter_locked_week(db, season):
+    gw1, gw2, _ = season
+    team, _ = game.create_team(db, "Ducks", XI, 1, T0)
+
+    # GW1 deadline passes, then the manager swaps player 11 for 12 and changes captain
+    after_gw1 = gw1.deadline + timedelta(hours=1)
+    new_xi = XI[:10] + [12]
+    game.update_selection(db, team, new_xi, 2, after_gw1)
+
+    assert _locked_ids(db, team, gw1) == (XI, 1)
+    assert _locked_ids(db, team, gw2) == ([], None)   # not locked yet
+
+    game.lock_past_gameweeks(db, team, gw2.deadline)
+    assert _locked_ids(db, team, gw2) == (sorted(new_xi), 2)
+
+
+def test_changes_before_deadline_replace_the_team(db, season):
+    gw1 = season[0]
+    team, _ = game.create_team(db, "Ducks", XI, 1, T0)
+    game.update_selection(db, team, XI[:10] + [12], 3, T0 + timedelta(days=1))
+    game.lock_past_gameweeks(db, team, gw1.deadline)
+    assert _locked_ids(db, team, gw1) == (sorted(XI[:10] + [12]), 3)
+
+
+def test_late_joiner_does_not_get_earlier_weeks(db, season):
+    gw1, gw2, _ = season
+    team, _ = game.create_team(db, "Late", XI, 1, gw1.deadline + timedelta(days=1))
+    game.lock_past_gameweeks(db, team, gw2.deadline)
+    assert _locked_ids(db, team, gw1) == ([], None)
+    assert _locked_ids(db, team, gw2)[0] == XI
+
+
+def test_locking_twice_does_not_duplicate(db, season):
+    team, _ = game.create_team(db, "Ducks", XI, 1, T0)
+    game.lock_past_gameweeks(db, team, season[0].deadline)
+    game.lock_past_gameweeks(db, team, season[0].deadline)
+    assert db.query(GameweekSelection).count() == 11
+
+
+# --- Scoring ---
+
+def test_team_scores_only_its_players_in_the_gameweek(db, season):
+    gw1, gw2, _ = season
+    team, _ = game.create_team(db, "Ducks", XI, 1, T0)
+
+    add_runs(db, 2, 30, date(2025, 4, 30), match_id=1)   # in GW1, in team
+    add_runs(db, 12, 40, date(2025, 4, 30), match_id=1)  # in GW1, not in team
+    add_runs(db, 3, 20, date(2025, 5, 6), match_id=2)    # in GW2
+    add_runs(db, 4, 50, date(2025, 4, 26), match_id=3)   # before the season
+
+    table = game.standings(db, gw1.deadline + timedelta(days=7) - timedelta(hours=1))
+    assert table[0]["gameweeks"] == {1: 30}
+
+    table = game.standings(db, gw2.deadline + timedelta(days=6))
+    assert table[0]["gameweeks"] == {1: 30, 2: 20}
+    assert table[0]["points"] == 50
+
+
+def test_captain_scores_double(db, season):
+    gw1 = season[0]
+    team, _ = game.create_team(db, "Ducks", XI, 5, T0)
+    add_runs(db, 5, 25, date(2025, 5, 1), match_id=1)
+    add_runs(db, 6, 10, date(2025, 5, 1), match_id=1)
+
+    game.lock_past_gameweeks(db, team, gw1.deadline)
+    breakdown = game.team_gameweek_breakdown(db, team.id, gw1)
+    points = {p.player_id: p.points for p in breakdown}
+    assert points[5] == 50 and points[6] == 10
+
+
+def test_player_with_two_matches_in_a_week(db, season):
+    gw1 = season[0]
+    game.create_team(db, "Ducks", XI, 1, T0)
+    add_runs(db, 2, 10, date(2025, 4, 29), match_id=1)
+    add_runs(db, 2, 15, date(2025, 5, 3), match_id=2)
+    assert game.standings(db, gw1.deadline)[0]["gameweeks"] == {1: 25}
+
+
+def test_standings_rank_and_ties(db, season):
+    gw1 = season[0]
+    game.create_team(db, "Bats", XI, 1, T0)
+    game.create_team(db, "Avocets", XI, 1, T0)
+    game.create_team(db, "Crows", [12] + XI[1:], 12, T0)
+    add_runs(db, 12, 30, date(2025, 4, 29), match_id=1)
+
+    table = game.standings(db, gw1.deadline)
+    assert [(r["rank"], r["name"], r["points"]) for r in table] == [
+        (1, "Crows", 60), (2, "Avocets", 0), (2, "Bats", 0),
+    ]
+
+
+def test_no_gameweeks_means_no_points(db):
+    make_players(db)
+    game.create_team(db, "Ducks", XI, 1, T0)
+    assert game.standings(db, T0)[0]["points"] == 0

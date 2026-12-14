@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Date, ForeignKey, Float, Boolean,DateTime
+from sqlalchemy import Column, Integer, String, Date, ForeignKey, Float, Boolean, DateTime, UniqueConstraint
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from .database import Base
@@ -63,8 +63,11 @@ class FantasyTeam(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # SHA-256 of the secret edit token handed to the team's creator.
+    edit_token_hash = Column(String, nullable=True)
 
-    players = relationship("FantasyTeamPlayer", back_populates="team")
+    # The team as it stands now: what will lock at the next deadline.
+    players = relationship("FantasyTeamPlayer", back_populates="team", cascade="all, delete-orphan")
 
 
 class FantasyTeamPlayer(Base):
@@ -73,6 +76,36 @@ class FantasyTeamPlayer(Base):
     id = Column(Integer, primary_key=True, index=True)
     team_id = Column(Integer, ForeignKey("fantasy_teams.id"), nullable=False)
     player_id = Column(Integer, ForeignKey("players.id"), nullable=False)
+    is_captain = Column(Boolean, nullable=False, default=False)
 
     team = relationship("FantasyTeam", back_populates="players")
     player = relationship("Player")
+
+
+class Gameweek(Base):
+    """A week of matches. Teams lock at the deadline and score for matches
+    played between start_date and end_date (inclusive)."""
+    __tablename__ = "gameweeks"
+    __table_args__ = (UniqueConstraint("season", "number"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    season = Column(String, nullable=False)
+    number = Column(Integer, nullable=False)
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=False)
+    deadline = Column(DateTime, nullable=False)  # UTC, naive
+
+
+class GameweekSelection(Base):
+    """A team's locked XI for one gameweek, copied at the deadline."""
+    __tablename__ = "gameweek_selections"
+    __table_args__ = (UniqueConstraint("team_id", "gameweek_id", "player_id"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    team_id = Column(Integer, ForeignKey("fantasy_teams.id"), nullable=False, index=True)
+    gameweek_id = Column(Integer, ForeignKey("gameweeks.id"), nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.id"), nullable=False)
+    is_captain = Column(Boolean, nullable=False, default=False)
+
+    player = relationship("Player")
+    gameweek = relationship("Gameweek")
