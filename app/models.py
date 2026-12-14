@@ -13,7 +13,8 @@ class Player(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
-    external_id = Column(Integer, nullable=True)
+    # Play-Cricket's player id. Unique: performances refer to players by it.
+    external_id = Column(Integer, nullable=True, unique=True)
     team = Column(String, nullable=True)
     profile_image_url = Column(String, nullable=True)
     cost = Column(Float, nullable=True)

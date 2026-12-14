@@ -125,6 +125,13 @@ def parse_date(ms_date_str):
     return None
 
 
+def _registered(player_id) -> bool:
+    """Registered players have positive ids. Ad-hoc entries for unregistered
+    players get small negative ids that are only unique within one match, so
+    they are left out rather than merged with other people."""
+    return isinstance(player_id, int) and player_id > 0
+
+
 def parse_performances(match_json: dict) -> dict[int, dict]:
     """Combine a scorecard's batting, bowling and fielding rows per player.
 
@@ -144,7 +151,7 @@ def parse_performances(match_json: dict) -> dict[int, dict]:
         for innings in team.get("Innings", []):
             for perf in innings.get("PlayerPerfs", []):
                 player_id = perf.get("player_id")
-                if not player_id:
+                if not _registered(player_id):
                     continue
 
                 perf_type = perf.get("__type", "")
@@ -205,7 +212,7 @@ def save_scorecard(db: Session, match_json: dict, result_id: int) -> str | None:
         for member in team.get("TeamMembers", []):
             external_id = member.get("player_id")
             name = member.get("player_name3") or member.get("player_name")
-            if not external_id or not name:
+            if not _registered(external_id) or not name:
                 continue
             player = db.query(Player).filter_by(external_id=external_id).first()
             if player is None:

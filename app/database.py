@@ -51,6 +51,12 @@ def init_db(bind=engine):
         conn.execute(text(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_fantasy_teams_user_id ON fantasy_teams (user_id)"
         ))
+        # Performances reference players.external_id. SQLite only allows a
+        # foreign key to point at a unique column, so make it unique on
+        # databases created before it was declared unique.
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_players_external_id_unique ON players (external_id)"
+        ))
 
 
 def get_db():

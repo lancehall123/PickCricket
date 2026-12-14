@@ -245,3 +245,17 @@ def test_result_id_clash_is_refused(db, match_json, tmp_path):
     other["match_id"] = 2
     with pytest.raises(loader.ScorecardError, match="different match"):
         _paste(db, other, tmp_path)
+
+
+def test_ad_hoc_players_are_left_out(db, match_json, tmp_path):
+    card = copy.deepcopy(match_json)
+    team = card["MatchTeams"][1]
+    team["TeamMembers"].append({"player_id": -101, "player_name3": "A Guest"})
+    team["Innings"][0]["PlayerPerfs"].append({
+        "__type": "Batting:http://api.resultsvault.com", "player_id": -101,
+        "runs": 12, "balls": 10, "fours": 1, "sixes": 0, "dismissal_text": "b Bowler",
+    })
+    _paste(db, card, tmp_path)
+    assert db.query(Player).filter(Player.external_id < 0).count() == 0
+    assert db.query(PlayerPerformance).filter(PlayerPerformance.player_id < 0).count() == 0
+    assert db.query(PlayerPerformance).count() == 22
