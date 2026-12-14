@@ -14,14 +14,28 @@ pip install -r requirements-dev.txt
 
 ## Load match data
 
-The loader needs the `X-IAS-API-REQUEST` header value used by the results site.
-Copy it from your browser's dev tools and set it as an environment variable
-(see `.env.example`):
+The loader needs the `X-IAS-API-REQUEST` header value the results site sends
+from your browser. To get it:
 
-```powershell
-$env:PLAY_CRICKET_API_TOKEN = "<token>"
+1. Open the results on the Play-Cricket site in Chrome or Edge.
+2. Press F12, go to the **Network** tab and filter by `resultsvault`.
+3. Open a match scorecard, click one of the `api.resultsvault.co.uk/rv/...`
+   requests and copy the `X-IAS-API-REQUEST` value under **Request Headers**.
+
+Copy `.env.example` to `.env` (git ignores it) and paste the value in:
+
+```
+PLAY_CRICKET_API_TOKEN=<value>
+```
+
+Then run:
+
+```bash
 python app/load_matches_shared_token.py
 ```
+
+The token expires from time to time. If requests start failing with 401 or
+403, copy a fresh one into `.env`.
 
 This creates or updates `app/fantasy_cricket.db`, a local SQLite file that is
 not committed.

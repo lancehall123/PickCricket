@@ -1,7 +1,10 @@
 """Load the season's match scorecards from Play-Cricket / ResultsVault.
 
 Run from the repo root:
-    PLAY_CRICKET_API_TOKEN=... python app/load_matches_shared_token.py
+    python app/load_matches_shared_token.py
+
+The API token is read from PLAY_CRICKET_API_TOKEN, either set in the
+environment or in a .env file at the repo root (see .env.example).
 """
 import gzip
 import json
@@ -14,8 +17,11 @@ from datetime import UTC, datetime
 
 import requests
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(REPO_ROOT)
+load_dotenv(os.path.join(REPO_ROOT, ".env"))
 from app.database import SessionLocal, engine
 from app.models import Base, Match, Player, PlayerPerformance
 from app.scoring import balls_to_overs, overs_to_balls, recalculate_player_stats
@@ -217,7 +223,7 @@ def fetch_match_json(match_id):
 
 def main():
     if not HEADERS["X-IAS-API-REQUEST"]:
-        sys.exit("Set PLAY_CRICKET_API_TOKEN (see .env.example) before running the loader.")
+        sys.exit("Set PLAY_CRICKET_API_TOKEN in .env or the environment (see .env.example) before running the loader.")
 
     Base.metadata.create_all(bind=engine)
     session = SessionLocal()

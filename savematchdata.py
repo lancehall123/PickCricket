@@ -2,6 +2,9 @@ import os
 import sys
 import requests
 import json
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 # Token for the X-IAS-API-REQUEST header; see .env.example
 X_IAS_API_TOKEN = os.environ.get("PLAY_CRICKET_API_TOKEN", "")
@@ -49,7 +52,7 @@ def get_match_data(match_id: int):
 
 if __name__ == "__main__":
     if not X_IAS_API_TOKEN:
-        sys.exit("Set PLAY_CRICKET_API_TOKEN (see .env.example) first.")
+        sys.exit("Set PLAY_CRICKET_API_TOKEN in .env or the environment (see .env.example) first.")
     result_id = 6770217
     match_id = get_match_id_from_result_id(result_id)
     if match_id:
