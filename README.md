@@ -144,6 +144,8 @@ fly apps create <app-name>          # then put the same name in fly.toml
 fly volumes create pickcricket_data --region lhr --size 1
 fly secrets set SECRET_KEY=<random> SIGNUP_CODE=<code for your league>
 fly deploy --ha=false               # one machine: the volume belongs to it
+                                    # add --local-only to build with your own Docker
+                                    # if Fly's remote builder fails to push
 fly ssh console --pty -C "setpriv --reuid=app --regid=app --init-groups python -m app.manage create-user <you> --admin"
 ```
 
@@ -152,6 +154,28 @@ Generate random values with
 
 After that, `fly deploy` ships new versions. Keep the machine count at one
 (`fly scale count 1`).
+
+The live site is https://pickcricket.fly.dev (app `pickcricket`, region `lhr`).
+
+Easier than the admin command above: sign up on the site with the sign-up
+code, then give that account admin rights:
+
+```bash
+fly ssh console -C "setpriv --reuid=app --regid=app --init-groups python -m app.manage set-admin <username>"
+```
+
+Uploading a local database instead of loading on Fly (for example a copy made
+with `python -m app.manage backup`): stream it to the volume, then copy it into
+the live database as the app user and delete the upload.
+
+```bash
+fly ssh console -C "sh -c 'cat > /data/import.db'" < my-copy.db
+fly ssh console -C "setpriv --reuid=app --regid=app --init-groups python -c \"import sqlite3; sqlite3.connect('/data/import.db').backup(sqlite3.connect('/data/fantasy_cricket.db'))\""
+fly ssh console -C "rm /data/import.db"
+```
+
+On Windows, `fly ssh console` may print "The handle is invalid" at the end;
+the command has still run.
 
 Loading data on Fly: set the token as a secret, then run the loader on the
 machine as the app user (so the files it writes stay owned by the app):

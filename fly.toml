@@ -1,6 +1,6 @@
 # Fly.io config. See the README's "Deploy to Fly.io" section.
 # App names are global on Fly: change this if the name is taken.
-app = "fantasy-cricket"
+app = "pickcricket"
 primary_region = "lhr"
 
 [build]
