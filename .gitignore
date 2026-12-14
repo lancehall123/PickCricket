@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets / local config
+.env
+
+# Local data (regenerate with the loader)
+*.db
+*.sqlite3
+result_ids_*.txt
+/[0-9]*.json

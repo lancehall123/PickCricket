@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Select Fantasy Team</title>
+</head>
+<body>
+  <h1>Select Your Fantasy Cricket Team</h1>
+  <p><strong>Budget:</strong> <span id="budget-used">0</span> / <span id="budget-max">100</span></p>
+  <form id="team-form" method="POST" action="/submit-team">
+    <input type="text" name="team_name" placeholder="Team Name" required />
+    <ul id="player-list"></ul>
+    <button type="submit">Submit Team</button>
+  </form>
+
+  <script>
+    const MAX_PLAYERS = 11;
+    const MAX_BUDGET = 100;
+
+    let selectedPlayers = new Set();
+    let currentBudget = 0;
+
+    async function loadPlayers() {
+      const res = await fetch("/players");
+      const data = await res.json();
+      const list = document.getElementById("player-list");
+
+      data.players.forEach(player => {
+        const li = document.createElement("li");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.name = "player_ids";
+        checkbox.value = player.id;
+
+        checkbox.addEventListener("change", () => handleSelection(checkbox, player.cost));
+        li.appendChild(checkbox);
+        li.append(` Name  ${player.name} — Points ${player.total_points} — Cost: ${player.cost ?? "N/A"}`);
+        list.appendChild(li);
+      });
+    }
+
+    function handleSelection(checkbox, cost) {
+      const budgetEl = document.getElementById("budget-used");
+      if (checkbox.checked) {
+        if (selectedPlayers.size >= MAX_PLAYERS) {
+          alert("You can only select 11 players.");
+          checkbox.checked = false;
+          return;
+        }
+        if ((currentBudget + cost) > MAX_BUDGET) {
+          alert("Team exceeds max budget.");
+          checkbox.checked = false;
+          return;
+        }
+        selectedPlayers.add(checkbox.value);
+        currentBudget += cost;
+      } else {
+        selectedPlayers.delete(checkbox.value);
+        currentBudget -= cost;
+      }
+      budgetEl.textContent = currentBudget;
+    }
+
+    document.getElementById("team-form").addEventListener("submit", (e) => {
+      if (selectedPlayers.size !== MAX_PLAYERS) {
+        e.preventDefault();
+        alert("You must select exactly 11 players.");
+      }
+    });
+
+    document.getElementById("budget-max").textContent = MAX_BUDGET;
+    loadPlayers();
+  </script>
+</body>
+</html>
