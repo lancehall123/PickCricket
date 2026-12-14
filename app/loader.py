@@ -231,6 +231,85 @@ def _cache_path(cache_dir: Path, result_id: int) -> Path:
     return cache_dir / f"{result_id}.json"
 
 
+class ScorecardError(ValueError):
+    """Pasted scorecard data cannot be used. The message is safe to show users."""
+
+
+MAX_PASTE_BYTES = 2_000_000
+
+
+def parse_result_ref(text: str) -> int:
+    """Accept a result link (.../website/results/7668878) or just the number."""
+    text = (text or "").strip()
+    match = re.search(r"/results/(\d+)", text) or re.fullmatch(r"(\d+)", text)
+    if not match:
+        raise ScorecardError("Paste the result's link (it ends in /results/ and a number) or just the number.")
+    return int(match.group(1))
+
+
+def check_scorecard(data) -> dict:
+    """Make sure pasted JSON is a full match scorecard, not some other response."""
+    if not isinstance(data, dict):
+        raise ScorecardError("That is not a scorecard. Copy the response of the "
+                             "api.resultsvault.co.uk/rv/130000/matches/... request.")
+    if "object_id1" in data and "MatchTeams" not in data:
+        raise ScorecardError("That is the match-number lookup, not the scorecard. Copy the "
+                             "response of the request whose address contains /matches/ instead.")
+    teams = data.get("MatchTeams")
+    if not data.get("match_id") or not isinstance(teams, list) or len(teams) != 2:
+        raise ScorecardError("That does not look like a full scorecard (no match id or teams). Copy the "
+                             "response of the api.resultsvault.co.uk/rv/130000/matches/... request.")
+    for team in teams:
+        if not isinstance(team, dict) or not isinstance(team.get("Innings", []), list) \
+                or not isinstance(team.get("TeamMembers", []), list):
+            raise ScorecardError("The scorecard's teams are not in the expected format.")
+    if not parse_date(data.get("date1")):
+        raise ScorecardError("The scorecard has no match date.")
+    return data
+
+
+def import_pasted_scorecard(db: Session, text: str, result_ref: str,
+                            cache_dir: Path | None = None) -> dict:
+    """Save a scorecard pasted from the browser. Returns a short summary."""
+    if len(text.encode("utf-8")) > MAX_PASTE_BYTES:
+        raise ScorecardError("That is far too large to be one scorecard.")
+    result_id = parse_result_ref(result_ref)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise ScorecardError("That is not valid scorecard data. Copy the whole response "
+                             "(it starts with { and ends with }).")
+    data = check_scorecard(data)
+
+    clash = db.query(Match).filter(Match.result_id == result_id, Match.id != data["match_id"]).first()
+    if clash:
+        raise ScorecardError(f"Result {result_id} is already saved for a different match. "
+                             "Check that the link and the scorecard are for the same game.")
+    already = db.get(Match, data["match_id"]) is not None
+
+    try:
+        season = save_scorecard(db, data, result_id)
+    except Exception:
+        db.rollback()
+        raise ScorecardError("The scorecard could not be read. Check you copied the whole response.")
+
+    cache_dir = cache_dir or CACHE_DIR
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    _cache_path(cache_dir, result_id).write_text(json.dumps(data), encoding="utf-8")
+
+    recalculate_player_stats(db, season=season)
+    return {
+        "result_id": result_id,
+        "match_id": data["match_id"],
+        "home": data.get("home_name", ""),
+        "away": data.get("away_name", ""),
+        "date": parse_date(data.get("date1")),
+        "season": season,
+        "players": len(parse_performances(data)),
+        "updated": already,
+    }
+
+
 @dataclass
 class LoadSummary:
     found: int = 0

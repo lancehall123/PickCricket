@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
-from app import auth, game
+from app import auth, game, loader
 from app.auth import current_user
 from app.clock import get_now
 from app.database import get_db
@@ -241,7 +241,9 @@ def admin_page(request: Request, db: Session = Depends(get_db), now=Depends(get_
     from app.models import Gameweek, Match
     seasons = sorted({s for (s,) in db.query(Match.season).distinct() if s}, reverse=True)
     gameweeks = db.query(Gameweek).order_by(Gameweek.deadline.desc()).limit(60).all()
+    recent = db.query(Match).order_by(Match.match_date.desc(), Match.id.desc()).limit(10).all()
     return render(request, "admin.html", user, seasons=seasons, gameweeks=gameweeks, now=now,
+                  recent=recent,
                   players=db.query(Player).count(), teams=db.query(FantasyTeam).count(),
                   users=db.query(User).count())
 
@@ -271,6 +273,23 @@ def admin_prices(request: Request, based_on_season: str = Form(""), csrf: str = 
     flash(request, f"Prices set from {r['based_on_season']}: {r['priced_on_form']} players priced on "
                    f"form, the rest at {r['new_player_price']}.")
     return redirect("/admin")
+
+
+@router.post("/admin/scorecard")
+def admin_scorecard(request: Request, result: str = Form(""), scorecard: str = Form(""),
+                    csrf: str = Form(""), db: Session = Depends(get_db),
+                    user: User | None = Depends(current_user)):
+    _admin_only(user)
+    auth.check_csrf(request, csrf)
+    try:
+        r = loader.import_pasted_scorecard(db, scorecard, result)
+    except loader.ScorecardError as e:
+        flash(request, str(e), "error")
+        return redirect("/admin#scorecard")
+    action = "Updated" if r["updated"] else "Saved"
+    flash(request, f"{action} {r['home']} v {r['away']} on {r['date']:%d %b %Y} "
+                   f"(season {r['season']}, {r['players']} players). Points updated.")
+    return redirect("/admin#scorecard")
 
 
 @router.post("/admin/recalculate")

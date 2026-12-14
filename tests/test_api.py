@@ -347,3 +347,26 @@ def test_admin_page_forms(client, db):
     res = client.post("/admin/gameweeks", data={"season": "2026", "first_day": "2026-04-28",
                                                 "weeks": 3, "csrf": token})
     assert "must be a Monday" in res.text
+
+
+def test_admin_scorecard_paste(client, db, tmp_path, monkeypatch):
+    import json as _json
+    from pathlib import Path
+    from app import loader
+    monkeypatch.setattr(loader, "CACHE_DIR", tmp_path)
+    fixture = (Path(__file__).parent / "fixtures" / "match_sample.json").read_text(encoding="utf-8")
+    _make_admin(db, client)
+    token = csrf_of(client, "/admin")
+
+    res = client.post("/admin/scorecard", data={"result": "7668878", "scorecard": fixture, "csrf": token})
+    assert res.status_code == 200 and "Saved Home CC v Away CC" in res.text
+    assert "Latest matches" in res.text and "7668878" in res.text
+
+    res = client.post("/admin/scorecard", data={"result": "7668878", "scorecard": '{"object_id1": 1}', "csrf": token})
+    assert "match-number lookup" in res.text
+
+
+def test_non_admin_cannot_paste_scorecards(client, monkeypatch):
+    signup(client)
+    res = client.post("/admin/scorecard", data={"result": "1", "scorecard": "{}", "csrf": csrf_of(client, "/account")})
+    assert res.status_code == 403

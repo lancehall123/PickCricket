@@ -192,3 +192,56 @@ def test_main_without_token_exits_cleanly(monkeypatch, capsys):
     monkeypatch.delenv("PLAY_CRICKET_API_TOKEN", raising=False)
     assert loader.main(["--season-id", "258"]) == 2
     assert "PLAY_CRICKET_API_TOKEN" in capsys.readouterr().out
+
+
+# --- Pasting a scorecard from the browser ---
+
+def _paste(db, match_json, tmp_path, result="https://crosbyiom.play-cricket.com/website/results/7668878", text=None):
+    return loader.import_pasted_scorecard(db, text if text is not None else json.dumps(match_json),
+                                          result, cache_dir=tmp_path)
+
+
+def test_paste_saves_match_and_updates_points(db, match_json, tmp_path):
+    r = _paste(db, match_json, tmp_path)
+    assert (r["result_id"], r["match_id"], r["players"], r["updated"]) == (7668878, 1, 22, False)
+    assert db.get(Match, 1).result_id == 7668878
+    assert (tmp_path / "7668878.json").exists()
+    assert db.query(Player).filter(Player.total_points != 0).count() > 0
+
+
+def test_pasting_again_updates_not_duplicates(db, match_json, tmp_path):
+    _paste(db, match_json, tmp_path)
+    r = _paste(db, match_json, tmp_path, result="7668878")
+    assert r["updated"] is True
+    assert db.query(PlayerPerformance).count() == 22
+
+
+@pytest.mark.parametrize("ref", ["7668878", " https://x.play-cricket.com/website/results/7668878?tab=1 "])
+def test_result_ref_formats(ref):
+    assert loader.parse_result_ref(ref) == 7668878
+
+
+@pytest.mark.parametrize("ref", ["", "abc", "https://example.com/teams/12"])
+def test_bad_result_ref(ref):
+    with pytest.raises(loader.ScorecardError):
+        loader.parse_result_ref(ref)
+
+
+@pytest.mark.parametrize("text,message", [
+    ("not json", "not valid"),
+    ("[1, 2]", "not a scorecard"),
+    ('{"object_id1": 123}', "match-number lookup"),
+    ('{"match_id": 5}', "full scorecard"),
+])
+def test_wrong_paste_gives_a_helpful_error(db, match_json, tmp_path, text, message):
+    with pytest.raises(loader.ScorecardError, match=message):
+        _paste(db, match_json, tmp_path, text=text)
+    assert db.query(Match).count() == 0
+
+
+def test_result_id_clash_is_refused(db, match_json, tmp_path):
+    _paste(db, match_json, tmp_path)
+    other = copy.deepcopy(match_json)
+    other["match_id"] = 2
+    with pytest.raises(loader.ScorecardError, match="different match"):
+        _paste(db, other, tmp_path)
