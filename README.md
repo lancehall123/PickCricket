@@ -22,6 +22,14 @@ python -m app.manage create-user <username> --admin
 
 ## Load match data
 
+> **Note (December 2026):** the results site now shows a browser check before
+> its pages, so the online loader below can no longer fetch results. Use the
+> **Add a scorecard** form on the Admin page instead: open each result in your
+> browser, copy the scorecard response from the dev tools Network tab, and
+> paste it with the result link. The form explains each step. The loader's
+> `--offline` mode still works for scorecards saved that way.
+
+
 The loader needs the `X-IAS-API-REQUEST` header value the results site sends
 from your browser. To get it:
 
