@@ -1,13 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Admin{% endblock %}
 {% block content %}
-<h1>Admin</h1>
-<p class="muted">{{ users }} users · {{ teams }} teams · {{ players }} players</p>
+<div class="page-head">
+  <div class="eyebrow">Organiser tools</div>
+  <h1>Admin</h1>
+</div>
+<div class="grid-3 admin-stats">
+  <div class="card stat"><b>{{ users }}</b><span>Users</span></div>
+  <div class="card stat"><b>{{ teams }}</b><span>Teams</span></div>
+  <div class="card stat"><b>{{ players }}</b><span>Players</span></div>
+</div>
 
 <form class="card" id="scorecard" method="post" action="/admin/scorecard">
-  <h2>Add a scorecard</h2>
+  <h2 class="first">Add a scorecard</h2>
   {% if flash and flash.where == "scorecard" %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
-  <ol class="muted">
+  <ol class="muted steps-list">
     <li>Open the match result in your browser (a link ending in <code>/website/results/</code> and a number) and wait for it to load.</li>
     <li>Press F12, open the <strong>Network</strong> tab and type <code>matches</code> in its filter box. Reload the page if the list is empty.</li>
     <li>Click the request to <code>api.resultsvault.co.uk/rv/130000/matches/…</code>, open <strong>Response</strong>, select all of it and copy.</li>
@@ -17,7 +24,7 @@
   <div class="stacked">
     <label>Result link or number <input type="text" name="result" required placeholder="https://crosbyiom.play-cricket.com/website/results/7668878" /></label>
     <label>Scorecard data <textarea name="scorecard" rows="6" required spellcheck="false" placeholder='{"__type": "Match:...", ...}'></textarea></label>
-    <div><button type="submit">Save scorecard</button></div>
+    <div><button class="button" type="submit">Save scorecard</button></div>
   </div>
 </form>
 
@@ -28,7 +35,7 @@
     <thead><tr><th>Date</th><th>Match</th><th class="hide-sm">Division</th><th class="num">Result id</th></tr></thead>
     <tbody>
       {% for m in recent %}
-      <tr><td>{{ m.match_date }}</td><td>{{ m.home_team }} v {{ m.away_team }}</td><td class="hide-sm">{{ m.grade }}</td><td class="num">{{ m.result_id }}</td></tr>
+      <tr><td>{{ m.match_date }}</td><td>{{ m.home_team | short_team }} v {{ m.away_team | short_team }}</td><td class="hide-sm">{{ m.grade }}</td><td class="num">{{ m.result_id }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -37,35 +44,35 @@
 
 <div class="grid">
   <form class="stacked card" method="post" action="/admin/prices">
-    <h2>Set prices</h2>
+    <h2 class="first">Set prices</h2>
     <p class="muted">Before a season starts, price every player from a past season's form. This changes every player's cost.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}" />
     <label>Based on season
       <select name="based_on_season" required>
         {% for s in seasons %}<option>{{ s }}</option>{% endfor %}
       </select></label>
-    <button type="submit">Set prices</button>
+    <button class="button" type="submit">Set prices</button>
   </form>
 
   <form class="stacked card" method="post" action="/admin/gameweeks">
-    <h2>Create gameweeks</h2>
+    <h2 class="first">Create gameweeks</h2>
     <p class="muted">Weekly, Monday to Sunday, each locking at midnight at the start of its Monday.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}" />
     <label>Season <input type="text" name="season" required placeholder="2026" /></label>
     <label>First Monday <input type="date" name="first_day" required /></label>
     <label>Number of weeks <input type="number" name="weeks" min="1" max="52" value="20" required /></label>
-    <button type="submit">Create gameweeks</button>
+    <button class="button" type="submit">Create gameweeks</button>
   </form>
 
   <form class="stacked card" method="post" action="/admin/recalculate">
-    <h2>Recalculate points</h2>
+    <h2 class="first">Recalculate points</h2>
     <p class="muted">The loader does this after each run. Use it after changing the scoring rules.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}" />
     <label>Season
       <select name="season">
         {% for s in seasons %}<option>{{ s }}</option>{% endfor %}
       </select></label>
-    <button type="submit">Recalculate</button>
+    <button class="button" type="submit">Recalculate</button>
   </form>
 </div>
 
@@ -77,10 +84,10 @@
     <tbody>
       {% for gw in gameweeks %}
       <tr><td>{{ gw.season }}</td><td class="num">{{ gw.number }}</td><td>{{ gw.start_date }} to {{ gw.end_date }}</td>
-          <td>{{ gw.deadline | local_time }}</td><td>{{ "Locked" if gw.deadline <= now else "Open" }}</td></tr>
+          <td>{{ gw.deadline | local_time }}</td><td>{% if gw.deadline <= now %}<span class="pill">Locked</span>{% else %}<span class="pill cost">Open</span>{% endif %}</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
-{% else %}<p class="muted">None yet.</p>{% endif %}
+{% else %}<div class="card empty"><p>No gameweeks yet. Create them above.</p></div>{% endif %}
 {% endblock %}

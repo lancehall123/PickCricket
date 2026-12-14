@@ -12,6 +12,7 @@ from app import auth, game, loader
 from app.auth import current_user
 from app.clock import get_now
 from app.database import get_db
+from app.names import initials, short_team
 from app.models import FantasyTeam, Player, User
 from app.routers.api import current_picks, player_json, team_history
 from app.scoring import latest_season, recalculate_player_stats, set_prices
@@ -28,7 +29,24 @@ def _local_time(value: datetime | None) -> str:
     return local.strftime("%a %d %b, %H:%M")
 
 
+def _iso_utc(value: datetime | None) -> str:
+    """A naive UTC datetime as ISO 8601 with Z, for scripts on the page."""
+    return value.replace(tzinfo=UTC).isoformat().replace("+00:00", "Z") if value else ""
+
+
+def _day_month(value: date | str | None) -> str:
+    """28 Jul, from a date or an ISO date string."""
+    if not value:
+        return ""
+    d = date.fromisoformat(value) if isinstance(value, str) else value
+    return f"{d.day} {d:%b}"
+
+
 templates.env.filters["local_time"] = _local_time
+templates.env.filters["iso_utc"] = _iso_utc
+templates.env.filters["day_month"] = _day_month
+templates.env.filters["short_team"] = short_team
+templates.env.filters["initials"] = initials
 
 
 def render(request: Request, name: str, user: User | None, **context) -> HTMLResponse:

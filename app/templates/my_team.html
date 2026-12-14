@@ -1,36 +1,47 @@
 {% extends "base.html" %}
 {% block title %}My team{% endblock %}
 {% block content %}
-<h1>{{ team.name if team else "Pick your team" }}</h1>
-<p class="muted">
-  Pick {{ team_size }} players within a budget of {{ budget | int }} and choose a captain, who scores double.
-  {% if next_gameweek %}
-    Changes count from gameweek {{ next_gameweek.number }}: the deadline is <strong>{{ next_gameweek.deadline | local_time }}</strong>.
-  {% else %}
-    No upcoming gameweek is scheduled yet.
-  {% endif %}
-  {% if team %}<a href="/teams/{{ team.id }}">See your past weeks</a>.{% endif %}
-</p>
-
-<form id="picker" data-csrf="{{ csrf }}">
-  <label>Team name <input type="text" id="team-name" maxlength="50" required /></label>
-  <ul class="squad" id="squad" aria-label="Your squad"></ul>
-
-  <div class="picker-bar">
-    <span>Players <strong id="count">0</strong> / {{ team_size }}</span>
-    <span>Spent <strong id="spent">0.0</strong> / {{ budget | int }}</span>
-    <span>Captain <strong id="captain-name">none</strong></span>
-    <input class="grow" type="search" id="filter" placeholder="Filter by name or club" aria-label="Filter players" />
-    <button type="submit" id="save">{{ "Save changes" if team else "Create team" }}</button>
+<div class="page-head row">
+  <div>
+    <div class="eyebrow">{% if next_gameweek %}Gameweek {{ next_gameweek.number }} · deadline {{ next_gameweek.deadline | local_time }}{% else %}No upcoming gameweek{% endif %}</div>
+    <h1>{{ team.name if team else "Pick your XI" }}</h1>
   </div>
-  <div id="message" class="flash" role="status"></div>
+  <div class="spacer"></div>
+  {% if team %}<a class="button ghost small" href="/teams/{{ team.id }}">Past weeks</a>{% endif %}
+</div>
 
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Pick</th><th>Capt.</th><th>Player</th><th class="hide-sm">Club</th><th class="num">Pts</th><th class="num">Cost</th></tr></thead>
-      <tbody id="player-rows"></tbody>
-    </table>
-  </div>
+<form id="picker" class="picker" data-csrf="{{ csrf }}">
+  <aside class="sheet" aria-label="Your team sheet">
+    <label>Team name <input class="name-input" type="text" id="team-name" maxlength="50" required placeholder="e.g. Silly Mid-Offs" /></label>
+    <div class="budget">
+      <div class="labels"><span><b id="count">0</b> / {{ team_size }} players</span><span><b id="left">{{ budget | int }}.0</b> left of {{ budget | int }}</span></div>
+      <div class="meter" id="meter"><i></i></div>
+    </div>
+    <ol class="slots" id="squad"></ol>
+    <button type="submit" id="save" class="button gold save">{{ "Save changes" if team else "Create team" }}</button>
+    <p class="note">Tap <b>C</b> to make a player captain: they score double.</p>
+    <div id="message" class="flash" role="status"></div>
+  </aside>
+
+  <section class="market" aria-label="Players">
+    <div class="tools">
+      <input type="search" id="filter" placeholder="Search players or clubs" aria-label="Search players" />
+      <div class="row">
+        <select id="club" aria-label="Club"><option value="">All clubs</option></select>
+        <select id="sort" aria-label="Sort by">
+          <option value="points">Most points</option>
+          <option value="cost-desc">Highest price</option>
+          <option value="cost-asc">Lowest price</option>
+          <option value="name">Name</option>
+        </select>
+        <label class="check"><input type="checkbox" id="affordable" /> Affordable only</label>
+      </div>
+    </div>
+    <div class="card list-card">
+      <ul class="player-list" id="player-rows"></ul>
+      <div class="list-foot" id="more-wrap"><button type="button" class="button ghost small" id="more">Show more</button></div>
+    </div>
+  </section>
 </form>
 <script type="application/json" id="picker-data">{{ picker | tojson }}</script>
 {% endblock %}

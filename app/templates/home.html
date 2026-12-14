@@ -1,65 +1,85 @@
 {% extends "base.html" %}
 {% block title %}Home{% endblock %}
 {% block content %}
-<h1>PickCricket{% if season %} {{ season }}{% endif %}</h1>
-<p class="muted">Pick 11 club cricketers within a budget, choose a captain, and score points from their real matches each week.</p>
-
-<div class="grid">
-  <div class="card">
-    <div class="stat-label">Next deadline</div>
-    {% if next_gameweek %}
-      <div class="stat">{{ next_gameweek.deadline | local_time }}</div>
-      <div class="muted">Gameweek {{ next_gameweek.number }}</div>
-    {% else %}
-      <div class="stat">None scheduled</div>
-    {% endif %}
-  </div>
-  <div class="card">
+<section class="hero">
+  <div>
+    <div class="eyebrow">Isle of Man fantasy cricket{% if season %} · {{ season }}{% endif %}</div>
     {% if user and team %}
-      <div class="stat-label">{{ team.name }}</div>
-      <div class="stat">{{ my_row.points if my_row else 0 }} pts</div>
-      <div class="muted">{% if my_row %}Rank {{ my_row.rank }} of {{ teams_count }}{% endif %}</div>
-      <p><a href="/my-team">Change your team</a> · <a href="/teams/{{ team.id }}">Your weeks</a></p>
-    {% elif user %}
-      <div class="stat-label">Your team</div>
-      <p>You have not picked a team yet.</p>
-      <a class="button" href="/my-team">Pick your team</a>
+      <h1>{{ team.name }}</h1>
+      <div class="stats">
+        <div class="stat"><b>{{ my_row.points if my_row else 0 }}</b><span>Points</span></div>
+        <div class="stat"><b>{% if my_row %}{{ my_row.rank }}<small class="of">/{{ teams_count }}</small>{% else %}–{% endif %}</b><span>Rank</span></div>
+      </div>
+      <div class="row hero-actions">
+        <a class="button gold" href="/my-team">Edit my XI</a>
+        <a class="button ghost" href="/teams/{{ team.id }}">My weeks</a>
+      </div>
     {% else %}
-      <div class="stat-label">Play</div>
-      <p>Join to pick your team.</p>
-      <a class="button" href="/signup">Join</a> <a href="/login">or sign in</a>
+      <h1>Pick your XI. Beat your mates.</h1>
+      <p class="lead">Choose 11 Isle of Man club cricketers within a budget of 100, name a captain who scores double, and earn points from their real matches every week.</p>
+      <div class="row hero-actions">
+        {% if user %}
+          <a class="button gold" href="/my-team">Pick your team</a>
+        {% else %}
+          <a class="button gold" href="/signup">Join the league</a>
+          <a class="button ghost" href="/login">Sign in</a>
+        {% endif %}
+      </div>
     {% endif %}
   </div>
-</div>
 
-<h2>Top of the table</h2>
-{% if top %}
-<div class="table-wrap">
-  <table>
-    <thead><tr><th class="num">#</th><th>Team</th><th class="hide-sm">Manager</th><th class="num">Points</th></tr></thead>
-    <tbody>
-      {% for row in top %}
-      <tr {% if team and row.team_id == team.id %}class="mine"{% endif %}>
-        <td class="num">{{ row.rank }}</td>
-        <td><a href="/teams/{{ row.team_id }}">{{ row.name }}</a></td>
-        <td class="hide-sm">{{ row.manager or "" }}</td>
-        <td class="num">{{ row.points }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-<p><a href="/league">Full table</a></p>
-{% else %}
-<p class="muted">No teams yet.</p>
-{% endif %}
+  <div class="deadline-box">
+    {% if next_gameweek %}
+      <div class="eyebrow">Gameweek {{ next_gameweek.number }} deadline</div>
+      <div class="when">{{ next_gameweek.deadline | local_time }}</div>
+      <div class="countdown" data-deadline="{{ next_gameweek.deadline | iso_utc }}" aria-label="Time until the deadline">
+        <div><b data-unit="d">--</b><span>Days</span></div>
+        <div><b data-unit="h">--</b><span>Hrs</span></div>
+        <div><b data-unit="m">--</b><span>Mins</span></div>
+        <div><b data-unit="s">--</b><span>Secs</span></div>
+      </div>
+    {% else %}
+      <div class="eyebrow">Next deadline</div>
+      <div class="when">No gameweek scheduled</div>
+      <p class="muted-light">The season's gameweeks will appear here once the organiser sets them.</p>
+    {% endif %}
+  </div>
+</section>
 
-<h2>How it works</h2>
-<div class="card">
-  <ul>
-    <li>Pick 11 players within a budget of 100. Your captain scores double.</li>
-    <li>Change your team as often as you like before each Monday's deadline. At the deadline it locks for that week.</li>
-    <li>Players score from their real matches: runs, boundaries, wickets, economy, catches and more.</li>
-  </ul>
+<div class="split">
+  <section>
+    <div class="section-head">
+      <h2>Top of the table</h2>
+      {% if top %}<a href="/league">Full table →</a>{% endif %}
+    </div>
+    {% if top %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th class="num">#</th><th>Team</th><th class="num">Pts</th></tr></thead>
+        <tbody>
+          {% for row in top %}
+          <tr {% if team and row.team_id == team.id %}class="mine"{% endif %}>
+            <td class="num"><span class="rank {% if row.rank <= 3 %}r{{ row.rank }}{% endif %}">{{ row.rank }}</span></td>
+            <td class="team-cell"><a href="/teams/{{ row.team_id }}">{{ row.name }}</a>{% if row.manager %}<small>{{ row.manager }}</small>{% endif %}</td>
+            <td class="num points">{{ row.points }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="card empty"><h3>No teams yet</h3><p>Be the first to pick an XI.</p></div>
+    {% endif %}
+  </section>
+
+  <section>
+    <div class="section-head"><h2>How it works</h2></div>
+    <div class="card steps">
+      <div class="step"><span class="n">1</span><div><h3>Pick 11 players</h3><p class="muted">Stay within a budget of 100. Star players cost more.</p></div></div>
+      <div class="step"><span class="n">2</span><div><h3>Choose a captain</h3><p class="muted">Your captain scores double points.</p></div></div>
+      <div class="step"><span class="n">3</span><div><h3>Beat the deadline</h3><p class="muted">Change your team freely until midnight before each Monday. Then it locks for the week.</p></div></div>
+      <div class="step"><span class="n">4</span><div><h3>Score from real matches</h3><p class="muted">Runs, boundaries, wickets, economy, catches and more.</p></div></div>
+    </div>
+  </section>
 </div>
 {% endblock %}

@@ -2,38 +2,64 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f3d2e" />
   <title>{% block title %}PickCricket{% endblock %} · PickCricket</title>
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml" />
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}" />
 </head>
 <body>
+  {% set path = request.url.path %}
   <header class="site-header">
     <div class="inner">
-      <a class="brand" href="/">PickCricket</a>
-      <nav aria-label="Main">
-        {% set path = request.url.path %}
-        <a href="/league" {% if path == "/league" %}aria-current="page"{% endif %}>League</a>
-        <a href="/players" {% if path == "/players" %}aria-current="page"{% endif %}>Players</a>
+      <a class="brand" href="/">
+        <svg class="ball" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#c0392b"/><path d="M6 6c6 5 6 15 0 20M26 6c-6 5-6 15 0 20" fill="none" stroke="#fbe9e7" stroke-width="1.6" stroke-dasharray="2 2"/></svg>
+        <span>Pick<b>Cricket</b></span>
+      </a>
+      <nav class="top-nav" aria-label="Main">
+        <a class="hide-mobile" href="/league" {% if path == "/league" %}aria-current="page"{% endif %}>League</a>
+        <a class="hide-mobile" href="/players" {% if path == "/players" %}aria-current="page"{% endif %}>Players</a>
         {% if user %}
-          <a href="/my-team" {% if path == "/my-team" %}aria-current="page"{% endif %}>My team</a>
+          <a class="hide-mobile" href="/my-team" {% if path == "/my-team" %}aria-current="page"{% endif %}>My team</a>
           {% if user.is_admin %}<a href="/admin" {% if path == "/admin" %}aria-current="page"{% endif %}>Admin</a>{% endif %}
-          <a href="/account" {% if path == "/account" %}aria-current="page"{% endif %}>{{ user.display_name }}</a>
-          <form method="post" action="/logout">
+          <a class="account-chip hide-mobile" href="/account" {% if path == "/account" %}aria-current="page"{% endif %} title="Your account">
+            <span class="avatar" aria-hidden="true">{{ user.display_name | initials }}</span><span>{{ user.display_name }}</span></a>
+          <form method="post" action="/logout" class="hide-mobile">
             <input type="hidden" name="csrf" value="{{ csrf }}" />
-            <button class="link-button" type="submit">Sign out</button>
+            <button type="submit">Sign out</button>
           </form>
         {% else %}
-          <a href="/login">Sign in</a>
-          <a href="/signup">Join</a>
+          <a href="/login" {% if path == "/login" %}aria-current="page"{% endif %}>Sign in</a>
+          <a class="join" href="/signup">Join</a>
         {% endif %}
       </nav>
     </div>
   </header>
+
   <main>
     {% if flash and not flash.where %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
-  <footer>Fantasy cricket for Isle of Man club cricket. Deadlines are in Isle of Man time.</footer>
+  <footer>Fantasy cricket for Isle of Man club cricket · Deadlines are in Isle of Man time</footer>
+
+  <nav class="tab-bar" aria-label="Sections">
+    <a href="/" {% if path == "/" %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+    <a href="/league" {% if path == "/league" %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg>League</a>
+    <a href="/my-team" {% if path == "/my-team" %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/></svg>My team</a>
+    <a href="/players" {% if path == "/players" %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Players</a>
+    {% if user %}
+    <a href="/account" {% if path == "/account" %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18a6 6 0 0 1 11 0"/></svg>Account</a>
+    {% else %}
+    <a href="/login" {% if path == "/login" %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>Sign in</a>
+    {% endif %}
+  </nav>
+  <script src="{{ url_for('static', path='countdown.js') }}" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

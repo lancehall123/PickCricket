@@ -4,30 +4,47 @@
   const table = document.getElementById("players-table");
   const body = table.querySelector("tbody");
   const filter = document.getElementById("player-filter");
+  const clubSelect = document.getElementById("club-filter");
+  const count = document.getElementById("player-count");
+  const LIMIT = 150;
   let sortKey = "total_points";
   let ascending = false;
 
-  function cell(text, cls) {
-    const td = document.createElement("td");
-    if (cls) td.className = cls;
-    td.textContent = text;
-    return td;
+  for (const club of [...new Set(players.map(p => p.club).filter(Boolean))].sort()) {
+    clubSelect.append(new Option(club, club));
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
   function render() {
     const q = filter.value.trim().toLowerCase();
+    const club = clubSelect.value;
     const rows = players
-      .filter(p => !q || `${p.name} ${p.team ?? ""}`.toLowerCase().includes(q))
+      .filter(p => (!club || p.club === club) && (!q || `${p.name} ${p.team ?? ""}`.toLowerCase().includes(q)))
       .sort((a, b) => {
         const x = a[sortKey] ?? "", y = b[sortKey] ?? "";
         const order = typeof x === "number" ? x - y : String(x).localeCompare(String(y));
         return ascending ? order : -order;
       });
-    body.replaceChildren(...rows.map(p => {
-      const tr = document.createElement("tr");
-      tr.append(cell(p.name), cell(p.team ?? "", "hide-sm"), cell(p.total_points, "num"), cell(p.cost.toFixed(1), "num"));
+    body.replaceChildren(...rows.slice(0, LIMIT).map(p => {
+      const tr = el("tr");
+      const who = el("td", "team-cell");
+      who.append(el("span", "name", p.name), el("small", "only-sm", [p.club, p.side].filter(Boolean).join(" · ")));
+      const clubCell = el("td", "team-cell hide-sm");
+      clubCell.append(el("span", "", p.club), el("small", "", p.side));
+      const price = el("td", "num");
+      price.append(el("span", "pill cost", p.cost.toFixed(1)));
+      tr.append(who, clubCell, el("td", "num points", p.total_points), price);
       return tr;
     }));
+    count.textContent = rows.length > LIMIT
+      ? `Showing ${LIMIT} of ${rows.length} players. Search to narrow it down.`
+      : `${rows.length} player${rows.length === 1 ? "" : "s"}`;
     for (const th of table.querySelectorAll("th.sortable")) {
       if (th.dataset.key === sortKey) th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
       else th.removeAttribute("aria-sort");
@@ -38,12 +55,13 @@
     th.tabIndex = 0;
     const sort = () => {
       if (sortKey === th.dataset.key) ascending = !ascending;
-      else { sortKey = th.dataset.key; ascending = th.dataset.key === "name" || th.dataset.key === "team"; }
+      else { sortKey = th.dataset.key; ascending = th.dataset.key === "name" || th.dataset.key === "club"; }
       render();
     };
     th.addEventListener("click", sort);
     th.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
   }
   filter.addEventListener("input", render);
+  clubSelect.addEventListener("change", render);
   render();
 })();

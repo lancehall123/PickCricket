@@ -1,22 +1,29 @@
 {% extends "base.html" %}
 {% block title %}Players{% endblock %}
 {% block content %}
-<h1>Players</h1>
-<p class="muted">Points are for {{ season or "the latest season" }}. Click a column to sort.</p>
-<p><input type="search" id="player-filter" placeholder="Filter by name or club" aria-label="Filter players" /></p>
+<div class="page-head">
+  <div class="eyebrow">{{ season or "Latest" }} season</div>
+  <h1>Players</h1>
+  <p class="lead">Every registered player, with this season's points and their price.</p>
+</div>
+<div class="toolbar">
+  <input type="search" id="player-filter" placeholder="Search players or clubs" aria-label="Search players" />
+  <select id="club-filter" aria-label="Club"><option value="">All clubs</option></select>
+</div>
 <div class="table-wrap">
   <table id="players-table">
     <thead>
       <tr>
         <th class="sortable" data-key="name">Player</th>
-        <th class="sortable hide-sm" data-key="team">Club</th>
-        <th class="sortable num" data-key="total_points" aria-sort="descending">Points</th>
-        <th class="sortable num" data-key="cost">Cost</th>
+        <th class="sortable hide-sm" data-key="club">Club</th>
+        <th class="sortable num" data-key="total_points" aria-sort="descending">Pts</th>
+        <th class="sortable num" data-key="cost">Price</th>
       </tr>
     </thead>
     <tbody></tbody>
   </table>
 </div>
+<p class="muted small" id="player-count"></p>
 <script type="application/json" id="players-data">{{ players | tojson }}</script>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', path='players.js') }}"></script>{% endblock %}

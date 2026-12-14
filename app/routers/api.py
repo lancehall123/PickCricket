@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.names import split_team
 from app import game
 from app.auth import current_user, require_user
 from app.clock import get_now
@@ -49,6 +50,8 @@ def player_json(p: Player) -> dict:
         "id": p.id,
         "name": p.name,
         "team": p.team,
+        "club": split_team(p.team)[0],
+        "side": split_team(p.team)[1],
         "cost": p.cost if p.cost is not None else DEFAULT_COST,
         "total_points": p.total_points or 0,
     }

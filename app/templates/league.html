@@ -1,30 +1,50 @@
 {% extends "base.html" %}
 {% block title %}League table{% endblock %}
 {% block content %}
-<h1>League table{% if season %} {{ season }}{% endif %}</h1>
+<div class="page-head">
+  <div class="eyebrow">{{ season or "" }} season</div>
+  <h1>League table</h1>
+</div>
 {% if not table %}
-  <p class="muted">No teams yet. {% if not user %}<a href="/signup">Join</a> to be the first.{% endif %}</p>
+  <div class="card empty"><h3>No teams yet</h3>
+    <p>{% if not user %}<a href="/signup">Join</a> to be the first.{% else %}<a href="/my-team">Pick your XI</a> to get on the board.{% endif %}</p></div>
 {% else %}
+{% if table | length >= 3 %}
+<div class="podium">
+  {% for row in table[:3] %}
+  <a class="podium-card p{{ loop.index }}" href="/teams/{{ row.team_id }}">
+    <span class="rank r{{ row.rank if row.rank <= 3 else '' }}">{{ row.rank }}</span>
+    <b>{{ row.name }}</b>
+    <small>{{ row.manager or "" }}</small>
+    <span class="big">{{ row.points }}<small> pts</small></span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
 <div class="table-wrap">
-  <table>
+  <table class="league">
     <thead>
       <tr>
-        <th class="num">#</th><th>Team</th><th class="hide-sm">Manager</th><th class="num">Total</th>
-        {% for n in gameweek_numbers %}<th class="num">GW{{ n }}</th>{% endfor %}
+        <th class="num sticky-col">#</th><th class="sticky-col-2">Team</th><th class="num">Total</th>
+        {% for n in gameweek_numbers %}<th class="num hide-sm">GW{{ n }}</th>{% endfor %}
       </tr>
     </thead>
     <tbody>
       {% for row in table %}
+      {% set best = row.gameweeks.values() | max if row.gameweeks else None %}
       <tr {% if user and user.team and row.team_id == user.team.id %}class="mine"{% endif %}>
-        <td class="num">{{ row.rank }}</td>
-        <td><a href="/teams/{{ row.team_id }}">{{ row.name }}</a></td>
-        <td class="hide-sm">{{ row.manager or "" }}</td>
-        <td class="num"><strong>{{ row.points }}</strong></td>
-        {% for n in gameweek_numbers %}<td class="num">{{ row.gameweeks.get(n, "–") }}</td>{% endfor %}
+        <td class="num sticky-col"><span class="rank {% if row.rank <= 3 %}r{{ row.rank }}{% endif %}">{{ row.rank }}</span></td>
+        <td class="team-cell sticky-col-2"><a href="/teams/{{ row.team_id }}">{{ row.name }}</a>{% if row.manager %}<small>{{ row.manager }}</small>{% endif %}</td>
+        <td class="num points">{{ row.points }}</td>
+        {% for n in gameweek_numbers %}
+          {% set v = row.gameweeks.get(n) %}
+          <td class="num hide-sm gw {% if v is not none and v == best and v > 0 %}best{% endif %}">{{ v if v is not none else "–" }}</td>
+        {% endfor %}
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
+{% if gameweek_numbers %}<p class="muted small only-sm">Week-by-week scores are on each team's page.</p>{% endif %}
 {% endif %}
 {% endblock %}
