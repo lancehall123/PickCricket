@@ -1,7 +1,11 @@
 from sqlalchemy import Column, Integer, String, Date, ForeignKey, Float, Boolean, DateTime, UniqueConstraint
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import UTC, datetime
 from .database import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class Player(Base):
@@ -57,14 +61,29 @@ class PlayerPerformance(Base):
     match = relationship("Match", back_populates="performances")
     player = relationship("Player", back_populates="performances")
 
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, nullable=False, unique=True, index=True)  # stored lower-case
+    display_name = Column(String, nullable=False)
+    password_hash = Column(String, nullable=False)
+    is_admin = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=_utcnow)
+
+    team = relationship("FantasyTeam", back_populates="user", uselist=False)
+
+
 class FantasyTeam(Base):
     __tablename__ = "fantasy_teams"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    # SHA-256 of the secret edit token handed to the team's creator.
-    edit_token_hash = Column(String, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    # One team per user. Nullable only for teams made before accounts existed.
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, unique=True)
+
+    user = relationship("User", back_populates="team")
 
     # The team as it stands now: what will lock at the next deadline.
     players = relationship("FantasyTeamPlayer", back_populates="team", cascade="all, delete-orphan")

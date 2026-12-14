@@ -40,7 +40,7 @@ from app.models import Match, Player, PlayerPerformance
 from app.scoring import balls_to_overs, overs_to_balls, recalculate_player_stats
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CACHE_DIR = REPO_ROOT / "data" / "scorecards"
+CACHE_DIR = Path(os.environ.get("SCORECARD_DIR", REPO_ROOT / "data" / "scorecards"))
 
 SITE_URL = "https://crosbyiom.play-cricket.com"
 RESULTS_URL = f"{SITE_URL}/Matches"

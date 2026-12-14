@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ team.name }}{% endblock %}
+{% block content %}
+<h1>{{ team.name }}</h1>
+<p class="muted">{% if team.user %}Managed by {{ team.user.display_name }} · {% endif %}{{ total }} points</p>
+{% if is_mine %}<p><a class="button" href="/my-team">Change team</a></p>{% endif %}
+
+{% if not weeks %}
+  <p class="muted">No locked gameweeks yet. Points appear here after each deadline.</p>
+{% else %}
+  {% for w in weeks %}
+  <details class="week" {% if loop.first %}open{% endif %}>
+    <summary><span>Gameweek {{ w.number }} <span class="muted">({{ w.start_date }} to {{ w.end_date }})</span></span><strong>{{ w.points }} pts</strong></summary>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Player</th><th class="num">Points</th></tr></thead>
+        <tbody>
+          {% for p in w.players %}
+          <tr><td>{{ p.name }}{% if p.is_captain %}<span class="badge" title="Captain: double points">C</span>{% endif %}</td><td class="num">{{ p.points }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endfor %}
+{% endif %}
+{% endblock %}

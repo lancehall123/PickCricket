@@ -5,6 +5,8 @@ __pycache__
 *.pyc
 .env
 *.db
+*.db-*
+data
+tests
 result_ids_*.txt
 /[0-9]*.json
-data

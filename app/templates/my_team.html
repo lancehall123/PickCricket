@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}My team{% endblock %}
+{% block content %}
+<h1>{{ team.name if team else "Pick your team" }}</h1>
+<p class="muted">
+  Pick {{ team_size }} players within a budget of {{ budget | int }} and choose a captain, who scores double.
+  {% if next_gameweek %}
+    Changes count from gameweek {{ next_gameweek.number }}: the deadline is <strong>{{ next_gameweek.deadline | local_time }}</strong>.
+  {% else %}
+    No upcoming gameweek is scheduled yet.
+  {% endif %}
+  {% if team %}<a href="/teams/{{ team.id }}">See your past weeks</a>.{% endif %}
+</p>
+
+<form id="picker" data-csrf="{{ csrf }}">
+  <label>Team name <input type="text" id="team-name" maxlength="50" required /></label>
+  <ul class="squad" id="squad" aria-label="Your squad"></ul>
+
+  <div class="picker-bar">
+    <span>Players <strong id="count">0</strong> / {{ team_size }}</span>
+    <span>Spent <strong id="spent">0.0</strong> / {{ budget | int }}</span>
+    <span>Captain <strong id="captain-name">none</strong></span>
+    <input class="grow" type="search" id="filter" placeholder="Filter by name or club" aria-label="Filter players" />
+    <button type="submit" id="save">{{ "Save changes" if team else "Create team" }}</button>
+  </div>
+  <div id="message" class="flash" role="status"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pick</th><th>Capt.</th><th>Player</th><th class="hide-sm">Club</th><th class="num">Pts</th><th class="num">Cost</th></tr></thead>
+      <tbody id="player-rows"></tbody>
+    </table>
+  </div>
+</form>
+<script type="application/json" id="picker-data">{{ picker | tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', path='picker.js') }}"></script>{% endblock %}

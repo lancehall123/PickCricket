@@ -1,9 +1,30 @@
-from sqlalchemy import create_engine, inspect, text
+import os
+
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./app/fantasy_cricket.db"
+# Set DATABASE_URL in production (e.g. sqlite:////data/fantasy_cricket.db on a
+# Fly volume). Locally it defaults to a file in the app folder.
+SQLALCHEMY_DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./app/fantasy_cricket.db")
 
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
+engine = create_engine(
+    SQLALCHEMY_DATABASE_URL,
+    connect_args={"check_same_thread": False} if SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {},
+)
+
+
+def _sqlite_pragmas(dbapi_connection, _record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA journal_mode=WAL")      # readers do not block the writer
+    cursor.execute("PRAGMA busy_timeout=5000")
+    cursor.close()
+
+
+if engine.dialect.name == "sqlite":
+    event.listen(engine, "connect", _sqlite_pragmas)
+
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -11,8 +32,8 @@ Base = declarative_base()
 # never alters existing ones, so add these by hand if they are missing.
 # (Worth replacing with Alembic once the schema changes more often.)
 _ADDED_COLUMNS = {
-    "fantasy_teams": {"edit_token_hash": "VARCHAR"},
     "fantasy_team_players": {"is_captain": "BOOLEAN NOT NULL DEFAULT 0"},
+    "fantasy_teams": {"user_id": "INTEGER REFERENCES users(id)"},
 }
 
 
@@ -27,6 +48,9 @@ def init_db(bind=engine):
             for name, ddl in columns.items():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_fantasy_teams_user_id ON fantasy_teams (user_id)"
+        ))
 
 
 def get_db():

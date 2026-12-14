@@ -8,3 +8,5 @@ python-multipart>=0.0.20
 beautifulsoup4>=4.12,<5
 python-dotenv>=1.0,<2
 tzdata>=2024.1
+argon2-cffi>=23.1,<26
+itsdangerous>=2.1,<3

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<h1>PickCricket{% if season %} {{ season }}{% endif %}</h1>
+<p class="muted">Pick 11 club cricketers within a budget, choose a captain, and score points from their real matches each week.</p>
+
+<div class="grid">
+  <div class="card">
+    <div class="stat-label">Next deadline</div>
+    {% if next_gameweek %}
+      <div class="stat">{{ next_gameweek.deadline | local_time }}</div>
+      <div class="muted">Gameweek {{ next_gameweek.number }}</div>
+    {% else %}
+      <div class="stat">None scheduled</div>
+    {% endif %}
+  </div>
+  <div class="card">
+    {% if user and team %}
+      <div class="stat-label">{{ team.name }}</div>
+      <div class="stat">{{ my_row.points if my_row else 0 }} pts</div>
+      <div class="muted">{% if my_row %}Rank {{ my_row.rank }} of {{ teams_count }}{% endif %}</div>
+      <p><a href="/my-team">Change your team</a> · <a href="/teams/{{ team.id }}">Your weeks</a></p>
+    {% elif user %}
+      <div class="stat-label">Your team</div>
+      <p>You have not picked a team yet.</p>
+      <a class="button" href="/my-team">Pick your team</a>
+    {% else %}
+      <div class="stat-label">Play</div>
+      <p>Join to pick your team.</p>
+      <a class="button" href="/signup">Join</a> <a href="/login">or sign in</a>
+    {% endif %}
+  </div>
+</div>
+
+<h2>Top of the table</h2>
+{% if top %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th class="num">#</th><th>Team</th><th class="hide-sm">Manager</th><th class="num">Points</th></tr></thead>
+    <tbody>
+      {% for row in top %}
+      <tr {% if team and row.team_id == team.id %}class="mine"{% endif %}>
+        <td class="num">{{ row.rank }}</td>
+        <td><a href="/teams/{{ row.team_id }}">{{ row.name }}</a></td>
+        <td class="hide-sm">{{ row.manager or "" }}</td>
+        <td class="num">{{ row.points }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p><a href="/league">Full table</a></p>
+{% else %}
+<p class="muted">No teams yet.</p>
+{% endif %}
+
+<h2>How it works</h2>
+<div class="card">
+  <ul>
+    <li>Pick 11 players within a budget of 100. Your captain scores double.</li>
+    <li>Change your team as often as you like before each Monday's deadline. At the deadline it locks for that week.</li>
+    <li>Players score from their real matches: runs, boundaries, wickets, economy, catches and more.</li>
+  </ul>
+</div>
+{% endblock %}

@@ -1,21 +1,24 @@
+import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
 
-load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from app import game  # noqa: E402
-from app.database import get_db, init_db  # noqa: E402
-from app.models import FantasyTeam, Player  # noqa: E402
-from app.routers import fantasy  # noqa: E402
-from app.routers.fantasy import get_now  # noqa: E402
-from app.scoring import DEFAULT_COST, latest_season, player_leaderboard  # noqa: E402
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.exception_handlers import http_exception_handler  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
+from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
+
+from app import pages  # noqa: E402
+from app.database import init_db  # noqa: E402
+from app.routers import api  # noqa: E402
+
+log = logging.getLogger("pickcricket")
 
 
 @asynccontextmanager
@@ -24,85 +27,66 @@ async def lifespan(app: FastAPI):
     yield
 
 
+def _secret_key() -> str:
+    key = os.environ.get("SECRET_KEY", "")
+    if not key:
+        log.warning("SECRET_KEY is not set: using a random one, so everyone is signed out on restart.")
+        key = secrets.token_urlsafe(32)
+    return key
+
+
+# Cookies are sent only over HTTPS unless COOKIE_SECURE=false (for local http).
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "true").lower() != "false"
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
+
 app = FastAPI(title="PickCricket", lifespan=lifespan)
-app.include_router(fantasy.router)
-app.include_router(fantasy.admin)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=_secret_key(),
+    session_cookie="pickcricket_session",
+    max_age=30 * 24 * 3600,
+    same_site="lax",
+    https_only=COOKIE_SECURE,
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if request.url.path == "/docs" or request.url.path.startswith("/docs/"):
+        # The API docs page loads its scripts from a CDN.
+        del response.headers["Content-Security-Policy"]
+    return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def friendly_errors(request: Request, exc: StarletteHTTPException):
+    """JSON errors for the API, a simple page for everything else."""
+    if request.url.path.startswith("/api") or exc.status_code < 400:
+        return await http_exception_handler(request, exc)
+    response = pages.render(request, "error.html", None, status=exc.status_code,
+                            message=exc.detail if isinstance(exc.detail, str) else "Something went wrong.")
+    response.status_code = exc.status_code
+    return response
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    return {"ok": True}
+
+
+app.include_router(api.router)
+app.include_router(api.admin)
+app.include_router(pages.router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
-templates = Jinja2Templates(directory="app/templates")
-
-
-def _player_json(p: Player) -> dict:
-    return {
-        "id": p.id,
-        "name": p.name,
-        "team": p.team,
-        "cost": p.cost if p.cost is not None else DEFAULT_COST,
-        "total_points": p.total_points or 0,
-    }
-
-
-@app.get("/")
-def read_root():
-    return {"message": "Fantasy Cricket API is running"}
-
-
-@app.get("/leaderboard")
-def get_leaderboard(season: str | None = None, db: Session = Depends(get_db)):
-    season = season or latest_season(db)
-    return {"season": season, "leaderboard": player_leaderboard(db, season)}
-
-
-@app.get("/players")
-def get_players(db: Session = Depends(get_db)):
-    players = db.query(Player).order_by(Player.name).all()
-    return {"players": [{**_player_json(p), "points_breakdown": p.points_breakdown} for p in players]}
-
-
-@app.get("/players/{player_id}")
-def get_player(player_id: int, db: Session = Depends(get_db)):
-    player = db.get(Player, player_id)
-    if not player:
-        raise HTTPException(status_code=404, detail="Player not found")
-    return {**_player_json(player), "points_breakdown": player.points_breakdown}
-
-
-def _selection_page(request: Request, db: Session, now, team=None, token=None):
-    players = db.query(Player).order_by(Player.name).all()
-    upcoming = game.next_gameweek(db, now)
-    current = {}
-    if team is not None:
-        current = {tp.player_id: tp.is_captain for tp in team.players}
-    return templates.TemplateResponse(request, "team_selection.html", {
-        "players": [_player_json(p) for p in players],
-        "team": team,
-        "token": token,
-        "selected": current,
-        "budget": game.BUDGET,
-        "team_size": game.TEAM_SIZE,
-        "next_gameweek": upcoming,
-    })
-
-
-@app.get("/team-selection", response_class=HTMLResponse)
-def team_selection(request: Request, db: Session = Depends(get_db), now=Depends(get_now)):
-    return _selection_page(request, db, now)
-
-
-@app.get("/teams/{team_id}/edit", response_class=HTMLResponse)
-def edit_team_page(team_id: int, request: Request, token: str = "",
-                   db: Session = Depends(get_db), now=Depends(get_now)):
-    team = db.get(FantasyTeam, team_id)
-    if not team or not game.check_edit_token(team, token):
-        raise HTTPException(status_code=403, detail="Invalid edit link.")
-    return _selection_page(request, db, now, team=team, token=token)
-
-
-@app.get("/league", response_class=HTMLResponse)
-def league_page(request: Request, season: str | None = None,
-                db: Session = Depends(get_db), now=Depends(get_now)):
-    season = season or game.current_season(db, now)
-    table = game.standings(db, now, season)
-    numbers = sorted({n for row in table for n in row["gameweeks"]})
-    return templates.TemplateResponse(request, "league.html", {
-        "table": table, "gameweek_numbers": numbers, "season": season,
-    })

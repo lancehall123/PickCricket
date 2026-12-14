@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Players{% endblock %}
+{% block content %}
+<h1>Players</h1>
+<p class="muted">Points are for {{ season or "the latest season" }}. Click a column to sort.</p>
+<p><input type="search" id="player-filter" placeholder="Filter by name or club" aria-label="Filter players" /></p>
+<div class="table-wrap">
+  <table id="players-table">
+    <thead>
+      <tr>
+        <th class="sortable" data-key="name">Player</th>
+        <th class="sortable hide-sm" data-key="team">Club</th>
+        <th class="sortable num" data-key="total_points" aria-sort="descending">Points</th>
+        <th class="sortable num" data-key="cost">Cost</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+<script type="application/json" id="players-data">{{ players | tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', path='players.js') }}"></script>{% endblock %}

@@ -14,8 +14,6 @@ after a deadline without first being locked.
 """
 from __future__ import annotations
 
-import hashlib
-import secrets
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -31,6 +29,7 @@ from app.models import (
     Match,
     Player,
     PlayerPerformance,
+    User,
 )
 from app.scoring import DEFAULT_COST, score_performance
 
@@ -46,24 +45,6 @@ class SelectionError(ValueError):
 
 def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-# --- Edit tokens ------------------------------------------------------------
-
-def new_edit_token() -> tuple[str, str]:
-    """Return (token to give the user, hash to store)."""
-    token = secrets.token_urlsafe(24)
-    return token, hash_token(token)
-
-
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def check_edit_token(team: FantasyTeam, token: str | None) -> bool:
-    if not token or not team.edit_token_hash:
-        return False
-    return secrets.compare_digest(hash_token(token), team.edit_token_hash)
 
 
 # --- Gameweeks --------------------------------------------------------------
@@ -165,25 +146,36 @@ def lock_past_gameweeks(db: Session, team: FantasyTeam, now: datetime) -> None:
     db.commit()
 
 
-def create_team(db: Session, name: str, player_ids: list[int], captain_id: int | None,
-                now: datetime) -> tuple[FantasyTeam, str]:
-    """Create a team. Returns the team and its secret edit token."""
-    name = (name or "").strip()
+def clean_team_name(name: str) -> str:
+    name = " ".join((name or "").split())
     if not name:
         raise SelectionError("Give your team a name.")
     if len(name) > 50:
         raise SelectionError("Team names can be at most 50 characters.")
+    return name
+
+
+def create_team(db: Session, user: User, name: str, player_ids: list[int],
+                captain_id: int | None, now: datetime) -> FantasyTeam:
+    """Create the user's team. Each user has one."""
+    if db.query(FantasyTeam).filter_by(user_id=user.id).first():
+        raise SelectionError("You already have a team.")
+    name = clean_team_name(name)
     validate_selection(db, player_ids, captain_id)
 
-    token, token_hash = new_edit_token()
-    team = FantasyTeam(name=name, created_at=now, edit_token_hash=token_hash)
+    team = FantasyTeam(name=name, created_at=now, user_id=user.id)
     team.players = [
         FantasyTeamPlayer(player_id=pid, is_captain=(pid == captain_id)) for pid in player_ids
     ]
     db.add(team)
     db.commit()
     db.refresh(team)
-    return team, token
+    return team
+
+
+def rename_team(db: Session, team: FantasyTeam, name: str) -> None:
+    team.name = clean_team_name(name)
+    db.commit()
 
 
 def update_selection(db: Session, team: FantasyTeam, player_ids: list[int],
@@ -262,6 +254,7 @@ def standings(db: Session, now: datetime, season: str | None = None) -> list[dic
         {
             "team_id": team.id,
             "name": team.name,
+            "manager": team.user.display_name if team.user else None,
             "points": sum(weekly[team.id].values()),
             "gameweeks": weekly[team.id],
         }

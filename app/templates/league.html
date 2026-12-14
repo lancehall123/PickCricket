@@ -1,45 +1,30 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>League table · PickCricket</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 1rem auto; padding: 0 1rem; color: #1b1b1b; }
-    .scroll { overflow-x: auto; }
-    table { border-collapse: collapse; }
-    th, td { padding: .3rem .6rem; border-bottom: 1px solid #eee; text-align: left; }
-    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    th { position: sticky; top: 0; background: #fff; }
-    .total { font-weight: 600; }
-  </style>
-</head>
-<body>
-  <h1>League table{% if season %}: {{ season }}{% endif %}</h1>
-  <p><a href="/team-selection">Pick a team</a></p>
-  {% if not table %}
-    <p>No teams yet.</p>
-  {% else %}
-  <div class="scroll">
-    <table>
-      <thead>
-        <tr>
-          <th class="num">#</th><th>Team</th><th class="num">Total</th>
-          {% for n in gameweek_numbers %}<th class="num">GW{{ n }}</th>{% endfor %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in table %}
-        <tr>
-          <td class="num">{{ row.rank }}</td>
-          <td>{{ row.name }}</td>
-          <td class="num total">{{ row.points }}</td>
-          {% for n in gameweek_numbers %}<td class="num">{{ row.gameweeks.get(n, "–") }}</td>{% endfor %}
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
-</body>
-</html>
+{% extends "base.html" %}
+{% block title %}League table{% endblock %}
+{% block content %}
+<h1>League table{% if season %} {{ season }}{% endif %}</h1>
+{% if not table %}
+  <p class="muted">No teams yet. {% if not user %}<a href="/signup">Join</a> to be the first.{% endif %}</p>
+{% else %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th class="num">#</th><th>Team</th><th class="hide-sm">Manager</th><th class="num">Total</th>
+        {% for n in gameweek_numbers %}<th class="num">GW{{ n }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in table %}
+      <tr {% if user and user.team and row.team_id == user.team.id %}class="mine"{% endif %}>
+        <td class="num">{{ row.rank }}</td>
+        <td><a href="/teams/{{ row.team_id }}">{{ row.name }}</a></td>
+        <td class="hide-sm">{{ row.manager or "" }}</td>
+        <td class="num"><strong>{{ row.points }}</strong></td>
+        {% for n in gameweek_numbers %}<td class="num">{{ row.gameweeks.get(n, "–") }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

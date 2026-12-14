@@ -1,8 +1,9 @@
 # PickCricket
 
 Fantasy cricket for Isle of Man club cricket. A FastAPI app that loads match
-scorecards from Play-Cricket / ResultsVault, scores each player's performance
-and lets you pick an 11-player team within a budget.
+scorecards from Play-Cricket / ResultsVault, scores each player's performance,
+and runs a weekly fantasy league: pick 11 players within a budget, choose a
+captain, and score from their real matches.
 
 ## Setup
 
@@ -10,6 +11,13 @@ and lets you pick an 11-player team within a budget.
 python -m venv venv
 venv\Scripts\activate          # Windows (source venv/bin/activate elsewhere)
 pip install -r requirements-dev.txt
+copy .env.example .env         # then fill it in (cp on macOS/Linux)
+```
+
+Create your own account as an admin (you are asked for the password):
+
+```bash
+python -m app.manage create-user <username> --admin
 ```
 
 ## Load match data
@@ -51,11 +59,10 @@ committed. Loading recalculates player points but never changes prices.
 
 1. Load last season's results, if they are not loaded already.
 2. Set prices from last season's form:
-   `POST /admin/prices` with `{"based_on_season": "2025"}`.
+   on the Admin page, or `POST /api/admin/prices`.
    Players with fewer than 3 matches that season, and anyone new, cost 7.5.
-3. Create the gameweeks: `POST /admin/gameweeks` with
-   `{"season": "2026", "first_day": "<first Monday>", "weeks": 20}`.
-4. Open `/team-selection` to players.
+3. Create the gameweeks on the Admin page (season, first Monday, number of weeks).
+4. Share the site and the sign-up code with your league.
 5. During the season, run the loader with the new season's id after each
    round of matches. Prices stay fixed; points and the league table update.
 
@@ -65,21 +72,8 @@ committed. Loading recalculates player points but never changes prices.
 uvicorn app.main:app --reload
 ```
 
-Pages:
-
-- `/team-selection`: create a team
-- `/teams/{id}/edit?token=...`: change a team (the private link shown on creation)
-- `/league`: league table
-
-JSON API (interactive docs at `/docs`):
-
-- `GET /players`, `GET /players/{id}`: players with cost and points
-- `GET /leaderboard?season=2025`: player points by match (default: latest season)
-- `GET /gameweeks`: gameweeks, deadlines and which are locked
-- `POST /teams`: create a team; returns a private edit token
-- `GET /teams/{id}`: a team's locked gameweeks and points (send `X-Team-Token` to also see the current XI)
-- `PUT /teams/{id}/selection`: change a team (needs `X-Team-Token`)
-- `GET /standings?season=2025`: fantasy league table (default: current season)
+Then open http://localhost:8000. Keep `COOKIE_SECURE=false` in `.env` for
+local http, or signing in will not stick.
 
 ## How the game works
 
@@ -93,25 +87,39 @@ JSON API (interactive docs at `/docs`):
 Rules (team size, budget, captain multiplier) are at the top of
 [app/game.py](app/game.py).
 
-## Admin
+## Accounts
 
-Admin endpoints need `ADMIN_TOKEN` set in `.env` and the same value sent in an
-`X-Admin-Token` header. Without `ADMIN_TOKEN` they are switched off.
+- People join at `/signup` with a username and password. Set `SIGNUP_CODE` to
+  stop strangers joining. Each account has one team.
+- Passwords are hashed with argon2. Sessions are signed cookies (`SECRET_KEY`),
+  forms are protected against cross-site requests, and repeated failed sign-ins
+  are blocked for 15 minutes.
+- There is no email reset. Reset a forgotten password with
+  `python -m app.manage reset-password <username>`.
+- Admins see an Admin page for prices, gameweeks and points. Give someone admin
+  rights with `python -m app.manage set-admin <username>`.
 
-- `POST /admin/gameweeks` with `{"season": "2026", "first_day": "2026-04-27", "weeks": 20}`:
-  create the season's gameweeks (`first_day` must be a Monday)
-- `POST /admin/prices` with `{"based_on_season": "2025"}`: set every player's price
-  from that season's average points per match
-- `POST /admin/recalculate` with optional `{"season": "2026"}`: recalculate
-  player points (the loader does this for you)
+## Pages and API
+
+Pages: `/` home, `/league` table, `/teams/<id>` a team's weeks, `/players`,
+`/my-team` to pick or change your team, `/account`, `/admin`.
+
+The JSON API lives under `/api` (interactive docs at `/docs`):
+
+- `GET /api/players`, `/api/players/<id>`, `/api/leaderboard?season=`
+- `GET /api/gameweeks`, `/api/standings?season=`, `/api/teams/<id>`
+- `GET /api/me`; `POST /api/teams`; `PUT /api/teams/me` (signed in, with the
+  `X-CSRF-Token` header)
+- `POST /api/admin/prices`, `/api/admin/gameweeks`, `/api/admin/recalculate`:
+  for a signed-in admin, or a script sending `X-Admin-Token` (needs `ADMIN_TOKEN`)
 
 ## Scoring
 
 All points rules and the player price range live at the top of
 [app/scoring.py](app/scoring.py). After changing them, recalculate stored
-points with `POST /admin/recalculate`.
+points on the Admin page.
 
-Prices are set once per season with `POST /admin/prices`, from average points
+Prices are set once per season on the Admin page, from average points
 per match in a chosen season, scaled from 6.0 to 15.0. They do not change
 during the season.
 
@@ -125,8 +133,41 @@ Loader tests use an anonymised scorecard in `tests/fixtures/`.
 
 ## Deploy to Fly.io
 
+The app runs on one machine with the SQLite database on a Fly volume, so data
+survives deploys. Commands assume the [Fly CLI](https://fly.io/docs/flyctl/) and
+that you are signed in (`fly auth login`).
+
+First time:
+
 ```bash
-fly launch
+fly apps create <app-name>          # then put the same name in fly.toml
+fly volumes create pickcricket_data --region lhr --size 1
+fly secrets set SECRET_KEY=<random> SIGNUP_CODE=<code for your league>
+fly deploy --ha=false               # one machine: the volume belongs to it
+fly ssh console --pty -C "setpriv --reuid=app --regid=app --init-groups python -m app.manage create-user <you> --admin"
 ```
 
-Note: SQLite on Fly needs a persistent volume, otherwise data is lost on each deploy.
+Generate random values with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+
+After that, `fly deploy` ships new versions. Keep the machine count at one
+(`fly scale count 1`).
+
+Loading data on Fly: set the token as a secret, then run the loader on the
+machine as the app user (so the files it writes stay owned by the app):
+
+```bash
+fly secrets set PLAY_CRICKET_API_TOKEN=<token>
+fly ssh console -C "setpriv --reuid=app --regid=app --init-groups python -m app.loader --season-id <id>"
+```
+
+### Backups
+
+Fly snapshots volumes daily and keeps them for a few days
+(`fly volumes snapshots list <volume-id>`). For your own copy:
+
+```bash
+fly ssh console -C "setpriv --reuid=app --regid=app --init-groups python -m app.manage backup /data/backup.db"
+fly ssh sftp get /data/backup.db
+fly ssh console -C "rm /data/backup.db"
+```

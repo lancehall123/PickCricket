@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+<p class="muted">{{ users }} users · {{ teams }} teams · {{ players }} players</p>
+
+<div class="grid">
+  <form class="stacked card" method="post" action="/admin/prices">
+    <h2>Set prices</h2>
+    <p class="muted">Before a season starts, price every player from a past season's form. This changes every player's cost.</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}" />
+    <label>Based on season
+      <select name="based_on_season" required>
+        {% for s in seasons %}<option>{{ s }}</option>{% endfor %}
+      </select></label>
+    <button type="submit">Set prices</button>
+  </form>
+
+  <form class="stacked card" method="post" action="/admin/gameweeks">
+    <h2>Create gameweeks</h2>
+    <p class="muted">Weekly, Monday to Sunday, each locking at midnight at the start of its Monday.</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}" />
+    <label>Season <input type="text" name="season" required placeholder="2026" /></label>
+    <label>First Monday <input type="date" name="first_day" required /></label>
+    <label>Number of weeks <input type="number" name="weeks" min="1" max="52" value="20" required /></label>
+    <button type="submit">Create gameweeks</button>
+  </form>
+
+  <form class="stacked card" method="post" action="/admin/recalculate">
+    <h2>Recalculate points</h2>
+    <p class="muted">The loader does this after each run. Use it after changing the scoring rules.</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}" />
+    <label>Season
+      <select name="season">
+        {% for s in seasons %}<option>{{ s }}</option>{% endfor %}
+      </select></label>
+    <button type="submit">Recalculate</button>
+  </form>
+</div>
+
+<h2>Gameweeks</h2>
+{% if gameweeks %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Season</th><th class="num">GW</th><th>Dates</th><th>Deadline</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for gw in gameweeks %}
+      <tr><td>{{ gw.season }}</td><td class="num">{{ gw.number }}</td><td>{{ gw.start_date }} to {{ gw.end_date }}</td>
+          <td>{{ gw.deadline | local_time }}</td><td>{{ "Locked" if gw.deadline <= now else "Open" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}<p class="muted">None yet.</p>{% endif %}
+{% endblock %}

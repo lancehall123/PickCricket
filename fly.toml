@@ -1,10 +1,37 @@
+# Fly.io config. See the README's "Deploy to Fly.io" section.
+# App names are global on Fly: change this if the name is taken.
 app = "fantasy-cricket"
+primary_region = "lhr"
 
 [build]
-  builder = "Dockerfile"
+  dockerfile = "Dockerfile"
 
 [env]
-  PORT = "8080"
+  COOKIE_SECURE = "true"
+
+# The SQLite database and saved scorecards live on this volume, so they
+# survive deploys. A volume belongs to one machine: run exactly one.
+[[mounts]]
+  source = "pickcricket_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
 
 [experimental]
   auto_rollback = true

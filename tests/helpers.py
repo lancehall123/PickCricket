@@ -25,3 +25,23 @@ def add_runs(db, player_id, runs, on, match_id):
 
 
 XI = list(range(1, 12))
+
+
+def make_user(db, username, is_admin=False):
+    """A user without a real password hash (fast; can't log in)."""
+    from app.models import User
+    user = User(username=username, display_name=username.title(), password_hash="x", is_admin=is_admin)
+    db.add(user)
+    db.commit()
+    return user
+
+
+def new_team(db, name, ids, captain, now):
+    """Create a team for a fresh user named after the team."""
+    from app import game
+    import re
+    username = re.sub(r"[^a-z0-9]", "", name.lower()) or "user"
+    from app.models import User
+    while db.query(User).filter_by(username=username).first():
+        username += "x"
+    return game.create_team(db, make_user(db, username), name, ids, captain, now)
