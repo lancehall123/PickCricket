@@ -35,7 +35,24 @@ uvicorn app.main:app --reload
 - `GET /players`, `GET /players/{id}`: players with cost and points
 - `GET /leaderboard`: player points by match
 - `GET /team-selection`: pick a team
+- `POST /update-player-costs`: recalculate points and costs
 - `POST /fantasy_teams`: create a team (JSON)
+
+## Scoring
+
+All points rules and the player price range live at the top of
+[app/scoring.py](app/scoring.py). After changing them, recalculate stored
+totals and costs with `POST /update-player-costs`.
+
+Player cost is based on average points per match, scaled from 6.0 to 15.0.
+
+## Tests
+
+```bash
+pytest
+```
+
+Loader tests use an anonymised scorecard in `tests/fixtures/`.
 
 ## Deploy to Fly.io
 

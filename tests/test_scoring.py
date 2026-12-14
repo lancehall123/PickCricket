@@ -1,0 +1,210 @@
+from datetime import date
+
+import pytest
+
+from app.models import Match, Player, PlayerPerformance
+from app.scoring import (
+    DEFAULT_COST,
+    balls_to_overs,
+    overs_to_balls,
+    player_leaderboard,
+    recalculate_player_stats,
+    scale_costs,
+    score_performance,
+)
+
+
+def perf(**kw):
+    """A performance where the player did not bat, bowl or field unless told."""
+    values = dict(
+        batting_runs=0, batting_balls=0, batting_fours=0, batting_sixes=0,
+        dismissal_text="dnb", bowling_overs=0.0, bowling_runs=0,
+        bowling_wickets=0, bowling_dotballs=0, fielding_catches=0,
+        fielding_stumpings=0, fielding_runouts=0,
+    )
+    values.update(kw)
+    return PlayerPerformance(**values)
+
+
+def bat(runs, balls, dismissal="b Bowler", fours=0, sixes=0):
+    return perf(batting_runs=runs, batting_balls=balls, batting_fours=fours,
+                batting_sixes=sixes, dismissal_text=dismissal)
+
+
+def points(p):
+    return score_performance(p).points
+
+
+# --- Overs notation ---
+
+@pytest.mark.parametrize("overs,balls", [(None, 0), (0, 0), (4, 24), (3.5, 23), (1.3, 9), (0.1, 1)])
+def test_overs_to_balls(overs, balls):
+    assert overs_to_balls(overs) == balls
+
+
+@pytest.mark.parametrize("balls", [0, 1, 6, 23, 60])
+def test_balls_round_trip(balls):
+    assert overs_to_balls(balls_to_overs(balls)) == balls
+
+
+# --- Batting ---
+
+def test_did_not_bat_scores_nothing():
+    s = score_performance(perf())
+    assert s.points == 0 and s.details == []
+
+
+def test_missing_dismissal_counts_as_did_not_bat():
+    assert points(perf(dismissal_text=None)) == 0
+
+
+def test_half_century_with_boundaries():
+    # 54 runs + 6 fours (12) + 1 six (4) + fifty (10) + SR 135 (4)
+    assert points(bat(54, 40, fours=6, sixes=1)) == 84
+
+
+def test_century_with_fast_strike_rate():
+    # 100 runs + century (30) + SR 166.7 (8)
+    assert points(bat(100, 60)) == 138
+
+
+def test_first_ball_duck():
+    assert points(bat(0, 1)) == -5
+
+
+def test_short_duck():
+    assert points(bat(0, 3)) == -2
+
+
+def test_long_duck():
+    assert points(bat(0, 5)) == -8
+
+
+def test_not_out_without_scoring_is_not_a_duck():
+    assert points(bat(0, 3, dismissal="no")) == 5
+
+
+def test_slow_strike_rate_penalty():
+    # 10 runs, SR 40 (-4)
+    assert points(bat(10, 25)) == 6
+
+
+def test_strike_rate_needs_ten_balls():
+    assert points(bat(2, 9)) == 2
+
+
+@pytest.mark.parametrize("text", ["no", "not out", "rtno", "rtno (A Player)", "NO"])
+def test_not_out_variants_get_bonus(text):
+    assert points(bat(4, 5, dismissal=text)) == 9
+
+
+def test_run_out_is_out():
+    assert points(bat(4, 5, dismissal="ro (A Fielder)")) == 4
+
+
+# --- Bowling ---
+
+def test_three_wickets_and_tight_economy():
+    # 3 wkts (60) + haul (10) + 8 dots (8) + econ 3.82 over 3.4 overs (10)
+    p = perf(bowling_overs=3.4, bowling_runs=14, bowling_wickets=3, bowling_dotballs=8)
+    assert points(p) == 88
+
+
+def test_five_wicket_haul():
+    # 5 wkts (100) + haul (20) + econ 5.0 (6)
+    assert points(perf(bowling_overs=6, bowling_runs=30, bowling_wickets=5)) == 126
+
+
+def test_economy_needs_two_overs():
+    # 1.5 overs is 11 balls: no economy points
+    assert points(perf(bowling_overs=1.5, bowling_runs=20, bowling_wickets=1)) == 20
+
+
+def test_expensive_bowling_penalty():
+    # 5 dots (5) + econ 10.0 (-6)
+    assert points(perf(bowling_overs=4, bowling_runs=40, bowling_dotballs=5)) == -1
+
+
+def test_middle_economy_band():
+    # econ 5.5 -> +3
+    assert points(perf(bowling_overs=4, bowling_runs=22)) == 3
+
+
+def test_ordinary_economy_scores_nothing():
+    # econ 7.0 -> 0
+    assert points(perf(bowling_overs=4, bowling_runs=28)) == 0
+
+
+# --- Fielding ---
+
+def test_fielding():
+    # 2 catches (20) + 1 stumping (15) + 1 run out (10)
+    p = perf(fielding_catches=2, fielding_stumpings=1, fielding_runouts=1)
+    assert points(p) == 45
+
+
+def test_all_round_game_adds_up():
+    p = perf(batting_runs=30, batting_balls=20, dismissal_text="c Fielder b Bowler",
+             bowling_overs=4, bowling_runs=15, bowling_wickets=2, fielding_catches=1)
+    # bat: 30 + SR 150 (8) = 38; bowl: 40 + econ 3.75 (10) = 50; field: 10
+    assert points(p) == 98
+
+
+# --- Costs ---
+
+def test_scale_costs_spreads_between_min_and_max():
+    assert scale_costs({1: 0, 2: 50, 3: 100}) == {1: 6.0, 2: 10.5, 3: 15.0}
+
+
+def test_scale_costs_all_equal():
+    assert scale_costs({1: 20, 2: 20}) == {1: 6.0, 2: 6.0}
+
+
+def test_scale_costs_empty():
+    assert scale_costs({}) == {}
+
+
+# --- Database ---
+
+def _seed(db):
+    db.add_all([
+        Player(name="Star", external_id=1),
+        Player(name="Steady", external_id=2),
+        Player(name="Newcomer", external_id=3),
+        Match(id=10, result_id=100, match_date=date(2025, 5, 1)),
+        Match(id=11, result_id=101, match_date=date(2025, 5, 8)),
+    ])
+    db.commit()
+    db.add_all([
+        PlayerPerformance(match_id=10, player_id=1, batting_runs=60, batting_balls=60, dismissal_text="b X"),
+        PlayerPerformance(match_id=10, player_id=2, batting_runs=20, batting_balls=30, dismissal_text="b X"),
+        PlayerPerformance(match_id=11, player_id=2, batting_runs=20, batting_balls=30, dismissal_text="b X"),
+    ])
+    db.commit()
+
+
+def test_recalculate_player_stats(db):
+    _seed(db)
+    assert recalculate_player_stats(db) == 3
+    star, steady, newcomer = (db.query(Player).filter_by(external_id=i).one() for i in (1, 2, 3))
+
+    assert star.total_points == 74       # 60 + fifty 10 + SR 100 4
+    assert steady.total_points == 40     # 20 per match, twice
+    assert newcomer.total_points == 0
+
+    # Priced on average per match: Star 74, Steady 20
+    assert star.cost == 15.0
+    assert steady.cost == 6.0
+    assert newcomer.cost == DEFAULT_COST
+    assert "2025-05-01: 74 pts" in star.points_breakdown
+
+
+def test_player_leaderboard_matches_stored_totals(db):
+    _seed(db)
+    recalculate_player_stats(db)
+    board = player_leaderboard(db)
+
+    assert [e["player"] for e in board] == ["Star", "Steady"]
+    for entry in board:
+        stored = db.query(Player).filter_by(name=entry["player"]).one().total_points
+        assert entry["points"] == stored == sum(m["points"] for m in entry["matches"])

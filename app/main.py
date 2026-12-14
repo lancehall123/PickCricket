@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException,APIRouter
 from sqlalchemy.orm import Session
-from app import models, schemas, crud, database, scoring
+from app import models, schemas, crud, database
 from app.routers import fantasy
 from app.database import get_db
 from fastapi.templating import Jinja2Templates
@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi import Request
 from fastapi.responses import HTMLResponse,RedirectResponse
 from app.models import Player,FantasyTeam,FantasyTeamPlayer
-from app.utils.player_cost import calculate_player_costs,update_total_points,update_player_costs
+from app.scoring import DEFAULT_COST, player_leaderboard, recalculate_player_stats
 
 from fastapi import Form
 
@@ -29,24 +29,23 @@ def add_match(match: schemas.MatchCreate, db: Session = Depends(database.get_db)
 
 @app.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(database.get_db)):
-    leaderboard = scoring.calculate_leaderboard(db)
+    leaderboard = player_leaderboard(db)
     return {"leaderboard": leaderboard}
 
 @app.get("/team-selection", response_class=HTMLResponse)
 def team_selection(request: Request, db: Session = Depends(get_db)):
     players = db.query(Player).all()
-    costs = calculate_player_costs(db)
 
     player_data = [
         {
             "id": p.id,
             "name": p.name,
             "team": p.team,
-            "cost": p.cost if p.cost is not None else 6  # Default cost if missing
+            "cost": p.cost if p.cost is not None else DEFAULT_COST,
         }
         for p in players
     ]
-    return templates.TemplateResponse("team_selection.html", {"request": request, "players": player_data})
+    return templates.TemplateResponse(request, "team_selection.html", {"players": player_data})
 
 
 @app.post("/submit-team")
@@ -69,10 +68,8 @@ def submit_team(
 
 @app.post("/update-player-costs")
 def update_costs(db: Session = Depends(get_db)):
-    calculate_player_costs(db)
-    update_total_points(db)
-    update_player_costs(db)
-    return {"message": "Player costs updated"}
+    updated = recalculate_player_stats(db)
+    return {"message": f"Points and costs updated for {updated} players"}
 
 @app.get("/players")
 def get_players(db: Session = Depends(get_db)):
@@ -82,7 +79,7 @@ def get_players(db: Session = Depends(get_db)):
             {
                 "id": p.id,
                 "name": p.name,
-                "cost": p.cost if p.cost is not None else 6,
+                "cost": p.cost if p.cost is not None else DEFAULT_COST,
                 "team": p.team,
                 "total_points": p.total_points,
                 "points_breakdown": p.points_breakdown

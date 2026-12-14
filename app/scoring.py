@@ -1,148 +1,254 @@
-from sqlalchemy.orm import Session
-from app.models import PlayerPerformance, Player
+"""Fantasy points scoring and player pricing.
+
+This module holds the only copy of the scoring rules. Everything that needs
+points (the leaderboard, player totals, player costs) goes through
+`score_performance`, so the numbers always agree.
+"""
+from __future__ import annotations
+
 from collections import defaultdict
-import os
+from dataclasses import dataclass, field
 
-def calculate_leaderboard(db: Session):
-    from collections import defaultdict
+from sqlalchemy.orm import Session
 
-    all_perfs = db.query(PlayerPerformance).all()
-    grouped_scores = defaultdict(lambda: defaultdict(lambda: {"points": 0, "details": "", "date": ""}))
+from app.models import Player, PlayerPerformance
 
-    for p in all_perfs:
-        name = p.player.name if p.player else f"ID {p.player_id}"
-        match_id = p.match_id
-        match_date = str(p.match.match_date) if p.match and p.match.match_date else ""
+# --- Points table -----------------------------------------------------------
+# Change the game's rules here and nowhere else.
 
-        score = 0
-        details = []
+RUN = 1
+FOUR_BONUS = 2
+SIX_BONUS = 4
+HALF_CENTURY_BONUS = 10
+CENTURY_BONUS = 30
+NOT_OUT_BONUS = 5
 
-        # --- Batting ---
-        if p.batting_runs is not None and p.batting_balls is not None:
-            runs = p.batting_runs or 0
-            balls = p.batting_balls or 0
-            fours = p.batting_fours or 0
-            sixes = p.batting_sixes or 0
+DUCK_FIRST_BALL = -5    # out first ball
+DUCK_SHORT = -2         # out for 0 within 2-3 balls
+DUCK_LONG = -8          # out for 0 after 4+ balls
 
-            score += runs
-            if runs: details.append(f"{runs} runs")
-            if fours: score += fours * 2; details.append(f"{fours} fours (+2 each)")
-            if sixes: score += sixes * 4; details.append(f"{sixes} sixes (+4 each)")
+STRIKE_RATE_MIN_BALLS = 10
+STRIKE_RATE_BANDS = [   # (minimum strike rate, points); first match wins
+    (150, 8),
+    (100, 4),
+]
+STRIKE_RATE_SLOW = (50, -4)  # below this strike rate
 
-            if runs >= 100:
-                score += 30; details.append("century bonus (+30)")
-            elif runs >= 50:
-                score += 10; details.append("half-century bonus (+10)")
+WICKET = 20
+THREE_WICKET_BONUS = 10
+FIVE_WICKET_BONUS = 20
+DOT_BALL = 1
 
-            if runs == 0 and balls > 0:
-                if balls == 1: score -= 5; details.append("first-ball duck (-5)")
-                elif balls <= 3: score -= 2; details.append("duck (≤3 balls, -2)")
-                else: score -= 8; details.append("long duck (≥4 balls, -8)")
+ECONOMY_MIN_BALLS = 12  # 2 overs
+ECONOMY_BANDS = [       # (maximum runs per over, points); first match wins
+    (4.0, 10),
+    (5.0, 6),
+    (6.0, 3),
+]
+ECONOMY_EXPENSIVE = (9.0, -6)  # this many runs per over or more
 
-            if balls >= 10:
-                sr = (runs / balls) * 100
-                if sr >= 150: score += 8; details.append(f"SR {sr:.1f} (150+, +8)")
-                elif sr >= 100: score += 4; details.append(f"SR {sr:.1f} (100+, +4)")
-                elif sr < 50: score -= 4; details.append(f"SR {sr:.1f} (<50, -4)")
+CATCH = 10
+STUMPING = 15
+RUN_OUT = 10
 
-            if not p.dismissal_text or p.dismissal_text.lower() in ("no", "not out"):
-                score += 5; details.append("not out bonus (+5)")
+# --- Pricing ----------------------------------------------------------------
 
-        # --- Bowling ---
-        if p.bowling_wickets is not None or p.bowling_overs:
-            wickets = p.bowling_wickets or 0
-            overs = p.bowling_overs or 0.0
-            dotballs = p.bowling_dotballs or 0
-            runs_conceded = p.bowling_runs or 0
-            if p.bowling_dotballs:
-                score += dotballs * 2; details.append(f"{dotballs} dot balls")
-            if wickets:
-                score += wickets * 20; details.append(f"{wickets} wickets (+20 each)")
+MIN_COST = 6.0
+MAX_COST = 15.0
+DEFAULT_COST = MIN_COST  # players with no performances yet
 
-            if wickets >= 5: score += 20; details.append("5-wicket haul (+20)")
-            elif wickets >= 3: score += 10; details.append("3-wicket haul (+10)")
+# Dismissal texts on the scorecard that mean the batter batted and was not out.
+NOT_OUT_DISMISSALS = ("no", "not out", "rtno")
+DID_NOT_BAT = ("dnb", "")
 
-            if overs >= 2:
-                econ = runs_conceded / overs if overs > 0 else 0
-                if econ <= 4: score += 10; details.append(f"econ {econ:.2f} (≤4.0, +10)")
-                elif econ <= 5: score += 6; details.append(f"econ {econ:.2f} (≤5.0, +6)")
-                elif econ <= 6: score += 3; details.append(f"econ {econ:.2f} (≤6.0, +3)")
-                elif econ >= 9: score -= 6; details.append(f"econ {econ:.2f} (≥9.0, -6)")
 
-        # --- Fielding ---
-        if p.fielding_catches: score += p.fielding_catches * 10; details.append(f"{p.fielding_catches} catches (+10 each)")
-        if p.fielding_stumpings: score += p.fielding_stumpings * 15; details.append(f"{p.fielding_stumpings} stumpings (+15 each)")
-        if p.fielding_runouts: score += p.fielding_runouts * 10; details.append(f"{p.fielding_runouts} runouts (+10 each)")
+@dataclass
+class Score:
+    points: int = 0
+    details: list[str] = field(default_factory=list)
 
-        # Accumulate per-player per-match
-        grouped_scores[name][match_id]["points"] += score
-        grouped_scores[name][match_id]["details"] += "; " + "; ".join(details)
-        grouped_scores[name][match_id]["date"] = match_date
+    def add(self, points: int, detail: str) -> None:
+        self.points += points
+        self.details.append(detail)
 
-    # Final leaderboard format
-    leaderboard = []
-    for name, matches in grouped_scores.items():
-        total_points = sum(m["points"] for m in matches.values())
-        match_entries = [
-            {
-                "match_id": mid,
-                "date": m["date"],
-                "points": m["points"],
-                "details": m["details"].strip("; ")
-            }
-            for mid, m in matches.items()
-        ]
 
-        leaderboard.append({
-            "player": name,
-            "points": total_points,
-            "matches": match_entries
-        })
+def overs_to_balls(overs: float | None) -> int:
+    """Convert cricket overs notation (3.4 = 3 overs and 4 balls) to balls."""
+    if not overs:
+        return 0
+    whole = int(overs)
+    part = round((overs - whole) * 10)
+    return whole * 6 + part
 
-    return sorted(leaderboard, key=lambda x: x["points"], reverse=True)
-def calculate_player_costs(db: Session):
-    from app.models import Player, PlayerPerformance
-    from collections import defaultdict
 
-    # Total fantasy points and match counts per player
-    player_stats = defaultdict(lambda: {"points": 0, "matches": 0})
+def balls_to_overs(balls: int) -> float:
+    """Convert balls back to cricket overs notation."""
+    return balls // 6 + (balls % 6) / 10
+
+
+def _dismissal_kind(text: str | None) -> str:
+    """Return 'dnb', 'not_out' or 'out' for a scorecard dismissal text."""
+    t = (text or "").strip().lower()
+    if t in DID_NOT_BAT:
+        return "dnb"
+    # Not-out texts can carry a name in brackets, e.g. "rtno (A Player)".
+    if t.split(" ")[0] in NOT_OUT_DISMISSALS or t == "not out":
+        return "not_out"
+    return "out"
+
+
+def _plural(n: int, word: str, plural: str | None = None) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
+
+
+def score_performance(p: PlayerPerformance) -> Score:
+    """Score one player's batting, bowling and fielding in one match."""
+    s = Score()
+
+    # --- Batting ---
+    kind = _dismissal_kind(p.dismissal_text)
+    if kind != "dnb":
+        runs = p.batting_runs or 0
+        balls = p.batting_balls or 0
+        fours = p.batting_fours or 0
+        sixes = p.batting_sixes or 0
+
+        if runs:
+            s.add(runs * RUN, f"{runs} runs")
+        if fours:
+            s.add(fours * FOUR_BONUS, f"{_plural(fours, 'four')} (+{FOUR_BONUS} each)")
+        if sixes:
+            s.add(sixes * SIX_BONUS, f"{_plural(sixes, 'six', 'sixes')} (+{SIX_BONUS} each)")
+
+        if runs >= 100:
+            s.add(CENTURY_BONUS, f"century (+{CENTURY_BONUS})")
+        elif runs >= 50:
+            s.add(HALF_CENTURY_BONUS, f"half-century (+{HALF_CENTURY_BONUS})")
+
+        if kind == "out" and runs == 0 and balls > 0:
+            if balls == 1:
+                s.add(DUCK_FIRST_BALL, f"first-ball duck ({DUCK_FIRST_BALL})")
+            elif balls <= 3:
+                s.add(DUCK_SHORT, f"duck ({DUCK_SHORT})")
+            else:
+                s.add(DUCK_LONG, f"duck after {balls} balls ({DUCK_LONG})")
+
+        if balls >= STRIKE_RATE_MIN_BALLS:
+            sr = runs / balls * 100
+            for minimum, pts in STRIKE_RATE_BANDS:
+                if sr >= minimum:
+                    s.add(pts, f"strike rate {sr:.1f} (+{pts})")
+                    break
+            else:
+                slow, pts = STRIKE_RATE_SLOW
+                if sr < slow:
+                    s.add(pts, f"strike rate {sr:.1f} ({pts})")
+
+        if kind == "not_out":
+            s.add(NOT_OUT_BONUS, f"not out (+{NOT_OUT_BONUS})")
+
+    # --- Bowling ---
+    balls_bowled = overs_to_balls(p.bowling_overs)
+    wickets = p.bowling_wickets or 0
+    if balls_bowled or wickets:
+        dots = p.bowling_dotballs or 0
+        conceded = p.bowling_runs or 0
+
+        if wickets:
+            s.add(wickets * WICKET, f"{_plural(wickets, 'wicket')} (+{WICKET} each)")
+        if wickets >= 5:
+            s.add(FIVE_WICKET_BONUS, f"5-wicket haul (+{FIVE_WICKET_BONUS})")
+        elif wickets >= 3:
+            s.add(THREE_WICKET_BONUS, f"3-wicket haul (+{THREE_WICKET_BONUS})")
+        if dots:
+            s.add(dots * DOT_BALL, f"{_plural(dots, 'dot ball')} (+{DOT_BALL} each)")
+
+        if balls_bowled >= ECONOMY_MIN_BALLS:
+            econ = conceded / (balls_bowled / 6)
+            for maximum, pts in ECONOMY_BANDS:
+                if econ <= maximum:
+                    s.add(pts, f"economy {econ:.2f} (+{pts})")
+                    break
+            else:
+                expensive, pts = ECONOMY_EXPENSIVE
+                if econ >= expensive:
+                    s.add(pts, f"economy {econ:.2f} ({pts})")
+
+    # --- Fielding ---
+    catches = p.fielding_catches or 0
+    stumpings = p.fielding_stumpings or 0
+    run_outs = p.fielding_runouts or 0
+    if catches:
+        s.add(catches * CATCH, f"{_plural(catches, 'catch', 'catches')} (+{CATCH} each)")
+    if stumpings:
+        s.add(stumpings * STUMPING, f"{_plural(stumpings, 'stumping')} (+{STUMPING} each)")
+    if run_outs:
+        s.add(run_outs * RUN_OUT, f"{_plural(run_outs, 'run out')} (+{RUN_OUT} each)")
+
+    return s
+
+
+def player_leaderboard(db: Session) -> list[dict]:
+    """Every player's points, match by match, best first."""
+    players: dict[str, dict] = {}
 
     for p in db.query(PlayerPerformance).all():
-        pid = p.player_id
-        points = 0
+        name = p.player.name if p.player else f"ID {p.player_id}"
+        score = score_performance(p)
+        entry = players.setdefault(name, {"player": name, "points": 0, "matches": []})
+        entry["points"] += score.points
+        entry["matches"].append({
+            "match_id": p.match_id,
+            "date": str(p.match.match_date) if p.match and p.match.match_date else "",
+            "points": score.points,
+            "details": "; ".join(score.details),
+        })
 
-        # Basic scoring rules — same as your leaderboard
-        if p.batting_runs: points += p.batting_runs
-        if p.batting_fours: points += p.batting_fours * 2
-        if p.batting_sixes: points += p.batting_sixes * 4
-        if p.bowling_wickets: points += p.bowling_wickets * 20
-        if p.bowling_dotballs: points -= p.bowling_dotballs * 2
-        if p.fielding_catches: points += p.fielding_catches * 10
-        if p.fielding_stumpings: points += p.fielding_stumpings * 15
-        if p.fielding_runouts: points += p.fielding_runouts * 10
+    return sorted(players.values(), key=lambda e: e["points"], reverse=True)
 
-        player_stats[pid]["points"] += points
-        player_stats[pid]["matches"] += 1
 
-    # Normalize to 6–15 cost range
-    avg_points = {
-        pid: stats["points"] / stats["matches"]
-        for pid, stats in player_stats.items() if stats["matches"] > 0
-    }
-
+def scale_costs(avg_points: dict[int, float]) -> dict[int, float]:
+    """Map each player's average points per match onto MIN_COST..MAX_COST."""
     if not avg_points:
-        return
-
-    min_avg = min(avg_points.values())
-    max_avg = max(avg_points.values())
-
-    def scale(val):
-        return round(6 + (val - min_avg) / (max_avg - min_avg) * (15 - 6), 1)
-
-    # Apply cost to each player (you can also store it in DB later)
-    player_costs = {
-        pid: scale(avg)
+        return {}
+    lo, hi = min(avg_points.values()), max(avg_points.values())
+    if hi == lo:
+        return {pid: MIN_COST for pid in avg_points}
+    return {
+        pid: round(MIN_COST + (avg - lo) / (hi - lo) * (MAX_COST - MIN_COST), 1)
         for pid, avg in avg_points.items()
     }
 
-    return player_costs
+
+def recalculate_player_stats(db: Session) -> int:
+    """Store total points, a points breakdown and a cost on every player.
+
+    Cost is based on average points per match, so a player is not priced up
+    just for having played more games. Returns the number of players updated.
+    """
+    totals: dict[int, int] = defaultdict(int)
+    matches: dict[int, int] = defaultdict(int)
+    breakdowns: dict[int, list[str]] = defaultdict(list)
+
+    for p in db.query(PlayerPerformance).all():
+        if p.player_id is None:
+            continue
+        score = score_performance(p)
+        totals[p.player_id] += score.points
+        matches[p.player_id] += 1
+        if score.details:
+            date = p.match.match_date if p.match else ""
+            breakdowns[p.player_id].append(f"{date}: {score.points} pts ({', '.join(score.details)})")
+
+    costs = scale_costs({pid: totals[pid] / matches[pid] for pid in totals})
+
+    updated = 0
+    for player in db.query(Player).all():
+        pid = player.external_id
+        player.total_points = totals.get(pid, 0)
+        player.points_breakdown = "; ".join(breakdowns.get(pid, []))
+        player.cost = costs.get(pid, DEFAULT_COST)
+        updated += 1
+
+    db.commit()
+    return updated
