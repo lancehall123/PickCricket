@@ -27,7 +27,7 @@
     <ul class="lineup">
       {% for p in w.players | sort(attribute="points", reverse=True) %}
       <li {% if p.is_captain %}class="is-captain"{% endif %}>
-        <span class="who">{{ p.name }}{% if p.is_captain %}<span class="badge-c" title="Captain: double points">C</span>{% endif %}</span>
+        <span class="who"><a class="player-link" href="/players/{{ p.player_id }}">{{ p.name }}</a>{% if p.is_captain %}<span class="badge-c" title="Captain: double points">C</span>{% endif %}</span>
         <span class="pts {% if p.points < 0 %}neg{% endif %}">{{ p.points }}</span>
       </li>
       {% endfor %}

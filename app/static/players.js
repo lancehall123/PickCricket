@@ -34,7 +34,9 @@
     body.replaceChildren(...rows.slice(0, LIMIT).map(p => {
       const tr = el("tr");
       const who = el("td", "team-cell");
-      who.append(el("span", "name", p.name), el("small", "only-sm", [p.club, p.side].filter(Boolean).join(" · ")));
+      const link = el("a", "player-link", p.name);
+      link.href = `/players/${encodeURIComponent(p.id)}`;
+      who.append(link, el("small", "only-sm", [p.club, p.side].filter(Boolean).join(" · ")));
       const clubCell = el("td", "team-cell hide-sm");
       clubCell.append(el("span", "", p.club), el("small", "", p.side));
       const price = el("td", "num");

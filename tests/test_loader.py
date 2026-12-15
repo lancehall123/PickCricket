@@ -419,3 +419,20 @@ def test_repair_removes_duplicate_files_and_respects_other_matches(db, match_jso
     changes = loader.repair_result_ids(db, cache_dir=tmp_path)
     assert "left alone" in changes[0] and db.get(Match, 1).result_id == 1
     assert "remove duplicate file 1.json" in changes[1]
+
+
+def test_bowlers_who_did_not_bat_get_their_own_team(match_json):
+    data = copy.deepcopy(match_json)
+    home, away = data["MatchTeams"]
+    # A home bowler appears in the away team's innings and has no batting row.
+    member = home["TeamMembers"][0]
+    for team in data["MatchTeams"]:
+        for inn in team["Innings"]:
+            inn["PlayerPerfs"] = [p for p in inn["PlayerPerfs"]
+                                  if not (p["player_id"] == member["player_id"] and p["__type"].startswith("Batting"))]
+    perfs = parse_performances(data)
+    if member["player_id"] in perfs:
+        assert perfs[member["player_id"]]["team_name"] == home["team_name"]
+    for pid, values in perfs.items():
+        own = next(t["team_name"] for t in data["MatchTeams"] if any(m["player_id"] == pid for m in t["TeamMembers"]))
+        assert values["team_name"] == own

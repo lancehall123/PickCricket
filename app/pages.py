@@ -136,6 +136,19 @@ def rules_page(request: Request, user: User | None = Depends(current_user)):
                   example=scoring.score_performance(example))
 
 
+@router.get("/players/{player_id}", response_class=HTMLResponse)
+def player_page(player_id: int, request: Request, season: str | None = None,
+                db: Session = Depends(get_db), user: User | None = Depends(current_user)):
+    player = db.get(Player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found")
+    seasons = scoring.player_seasons(db, player)
+    if season not in seasons:
+        season = seasons[0] if seasons else None
+    return render(request, "player.html", user, player=player, info=player_json(player),
+                  seasons=seasons, b=scoring.player_breakdown(db, player, season))
+
+
 # --- My team ----------------------------------------------------------------
 
 @router.get("/my-team", response_class=HTMLResponse)

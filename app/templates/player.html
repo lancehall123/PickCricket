@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ player.name }}{% endblock %}
+{% block content %}
+<p class="crumb"><a href="/players">← All players</a></p>
+<section class="hero hero-slim">
+  <div>
+    <div class="eyebrow">{{ [info.club, info.side] | select | join(" · ") or "Player" }}</div>
+    <h1>{{ player.name }}</h1>
+    <div class="stats">
+      <div class="stat"><b>{{ b.total }}</b><span>Points{% if b.season %} {{ b.season }}{% endif %}</span></div>
+      <div class="stat"><b>{{ b.played }}</b><span>Matches</span></div>
+      <div class="stat"><b>{{ b.average }}</b><span>Per match</span></div>
+      <div class="stat"><b>{{ "%.1f" | format(info.cost) }}</b><span>Price</span></div>
+    </div>
+  </div>
+  {% if seasons | length > 1 %}
+  <nav class="hero-side season-pick" aria-label="Season">
+    {% for s in seasons %}<a href="?season={{ s }}" {% if s == b.season %}aria-current="page"{% endif %}>{{ s }}</a>{% endfor %}
+  </nav>
+  {% endif %}
+</section>
+
+{% if not b.matches %}
+  <div class="card empty"><h3>No matches yet</h3><p>Points appear here once this player's matches are added.</p></div>
+{% else %}
+<div class="grid-3 section-totals">
+  {% for name, pts in b.by_section.items() %}
+  <div class="card stat"><b class="{% if pts < 0 %}neg{% endif %}">{{ pts }}</b><span>{{ name }}</span></div>
+  {% endfor %}
+</div>
+
+<h2>Match by match</h2>
+{% for m in b.matches %}
+<details class="week match-card" {% if loop.first %}open{% endif %}>
+  <summary>
+    <span class="match-when">{{ m.date | day_month }}</span>
+    <span class="match-what">
+      <b>{{ m.home | short_team }} v {{ m.away | short_team }}</b>
+      <small>{{ m.grade }}{% if m.pairs %} · <span class="pill">Pairs</span>{% endif %}</small>
+    </span>
+    <span class="points {% if m.points < 0 %}neg{% endif %}">{{ m.points }}</span>
+  </summary>
+  {% if m.lines %}
+  <ul class="lineup score-lines">
+    {% for line in m.lines %}
+    <li><span class="who"><span class="sec sec-{{ line.section | lower }}">{{ line.section }}</span>{{ line.label }}</span>
+        <span class="pts {% if line.points < 0 %}neg{% endif %}">{{ "+" if line.points > 0 else "" }}{{ line.points }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted pad">Played, but didn't score or lose any points.</p>
+  {% endif %}
+</details>
+{% endfor %}
+<p class="muted small"><a href="/rules">How scoring works</a></p>
+{% endif %}
+{% endblock %}

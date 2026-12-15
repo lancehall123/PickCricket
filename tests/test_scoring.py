@@ -307,3 +307,15 @@ def test_backfill_marks_only_unknown_matches(db):
     assert backfill_pairs(db.get_bind()) == 2
     db.expire_all()
     assert [db.get(Match, i).is_pairs for i in (1, 2, 3)] == [True, False, False]
+
+
+def test_leaderboard_keeps_players_with_the_same_name_apart(db):
+    from app.scoring import player_leaderboard
+    db.add_all([Player(id=1, name="K Hall", external_id=101, team="Crosby CC 1st XI"),
+                Player(id=2, name="K Hall", external_id=102, team="Peel CC 1st XI"),
+                Match(id=1, result_id=1, match_date=date(2026, 5, 1), season="2026")])
+    db.add_all([PlayerPerformance(match_id=1, player_id=101, batting_runs=30, batting_balls=30, dismissal_text="b X"),
+                PlayerPerformance(match_id=1, player_id=102, batting_runs=5, batting_balls=5, dismissal_text="b X")])
+    db.commit()
+    board = player_leaderboard(db, "2026")
+    assert [(e["id"], e["player"]) for e in board] == [(1, "K Hall"), (2, "K Hall")]

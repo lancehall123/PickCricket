@@ -6,6 +6,7 @@ points (the leaderboard, player totals, player costs) goes through
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -74,10 +75,14 @@ DID_NOT_BAT = ("dnb", "")
 class Score:
     points: int = 0
     details: list[str] = field(default_factory=list)
+    # (section, points, detail) for each scoring line, e.g. ("Bowling", 60, "3 wickets (+20 each)").
+    items: list[tuple[str, int, str]] = field(default_factory=list)
+    section: str = ""
 
     def add(self, points: int, detail: str) -> None:
         self.points += points
         self.details.append(detail)
+        self.items.append((self.section, points, detail))
 
 
 def overs_to_balls(overs: float | None) -> int:
@@ -146,6 +151,7 @@ def score_performance(p: PlayerPerformance, pairs: bool | None = None) -> Score:
         pairs = bool(p.match and p.match.is_pairs)
 
     # --- Batting ---
+    s.section = "Batting"
     kind = _dismissal_kind(p.dismissal_text)
     if pairs and kind != "dnb":
         # Pairs cricket: runs as recorded (already less the runs lost for each
@@ -202,6 +208,7 @@ def score_performance(p: PlayerPerformance, pairs: bool | None = None) -> Score:
             s.add(NOT_OUT_BONUS, f"not out (+{NOT_OUT_BONUS})")
 
     # --- Bowling ---
+    s.section = "Bowling"
     balls_bowled = overs_to_balls(p.bowling_overs)
     wickets = p.bowling_wickets or 0
     if balls_bowled or wickets:
@@ -229,6 +236,7 @@ def score_performance(p: PlayerPerformance, pairs: bool | None = None) -> Score:
                     s.add(pts, f"economy {econ:.2f} ({pts})")
 
     # --- Fielding ---
+    s.section = "Fielding"
     catches = p.fielding_catches or 0
     stumpings = p.fielding_stumpings or 0
     run_outs = p.fielding_runouts or 0
@@ -266,12 +274,17 @@ def player_leaderboard(db: Session, season: str | None = None) -> list[dict]:
     Defaults to the latest season loaded.
     """
     season = season or latest_season(db)
-    players: dict[str, dict] = {}
+    players: dict[int, dict] = {}
 
     for p in _season_performances(db, season):
+        if p.player_id is None:
+            continue
+        # Keyed by the player's id, not their name: several players share names like "K Hall".
         name = p.player.name if p.player else f"ID {p.player_id}"
         score = score_performance(p)
-        entry = players.setdefault(name, {"player": name, "points": 0, "matches": []})
+        entry = players.setdefault(p.player_id, {
+            "id": p.player.id if p.player else None, "player": name,
+            "team": p.player.team if p.player else None, "points": 0, "matches": []})
         entry["points"] += score.points
         entry["matches"].append({
             "match_id": p.match_id,
@@ -355,3 +368,56 @@ def set_prices(db: Session, based_on_season: str) -> dict:
         "priced_on_form": sum(1 for p in players if p.external_id in costs),
         "new_player_price": NEW_PLAYER_COST,
     }
+
+
+SECTIONS = ("Batting", "Bowling", "Fielding")
+
+
+def _short_label(detail: str) -> str:
+    """'3 wickets (+20 each)' -> '3 wickets': the points are shown separately."""
+    return re.sub(r"\s*\([^()]*\)$", "", detail)
+
+
+def player_breakdown(db: Session, player: Player, season: str | None) -> dict:
+    """A player's points in a season, match by match and line by line."""
+    query = (db.query(PlayerPerformance).join(Match, PlayerPerformance.match_id == Match.id)
+             .filter(PlayerPerformance.player_id == player.external_id))
+    if season:
+        query = query.filter(Match.season == season)
+    matches = []
+    by_section = {name: 0 for name in SECTIONS}
+    for perf in query.order_by(Match.match_date.desc(), Match.id.desc()).all():
+        score = score_performance(perf)
+        m = perf.match
+        for section, pts, _ in score.items:
+            by_section[section] = by_section.get(section, 0) + pts
+
+        matches.append({
+            "match_id": m.id,
+            "result_id": m.result_id,
+            "date": m.match_date,
+            "grade": m.grade or "",
+            "home": m.home_team or "",
+            "away": m.away_team or "",
+            "pairs": bool(m.is_pairs),
+            "points": score.points,
+            "lines": [{"section": sec, "points": pts, "label": _short_label(detail)}
+                      for sec, pts, detail in score.items],
+        })
+    total = sum(m["points"] for m in matches)
+    return {
+        "season": season,
+        "matches": matches,
+        "total": total,
+        "played": len(matches),
+        "average": round(total / len(matches), 1) if matches else 0,
+        "best": max((m["points"] for m in matches), default=0),
+        "by_section": by_section,
+    }
+
+
+def player_seasons(db: Session, player: Player) -> list[str]:
+    rows = (db.query(Match.season).join(PlayerPerformance, PlayerPerformance.match_id == Match.id)
+            .filter(PlayerPerformance.player_id == player.external_id, Match.season.isnot(None))
+            .distinct().all())
+    return sorted((r[0] for r in rows if r[0]), reverse=True)

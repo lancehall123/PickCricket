@@ -146,6 +146,14 @@ def parse_performances(match_json: dict) -> dict[int, dict]:
         "fielding_stumpings": 0, "fielding_runouts": 0, "team_name": "", "is_home": False,
     })
 
+    # Each player's own side, from the team lists (which include bowlers and
+    # fielders who did not bat).
+    sides = {}
+    for team in match_json.get("MatchTeams", []):
+        for member in team.get("TeamMembers", []) or []:
+            if _registered(member.get("player_id")):
+                sides[member["player_id"]] = (team.get("team_name", ""), team.get("is_home", False))
+
     for team in match_json.get("MatchTeams", []):
         team_name = team.get("team_name", "")
         is_home = team.get("is_home", False)
@@ -182,6 +190,8 @@ def parse_performances(match_json: dict) -> dict[int, dict]:
     result = {}
     for player_id, values in perfs.items():
         values = dict(values)
+        if player_id in sides:
+            values["team_name"], values["is_home"] = sides[player_id]
         values["bowling_overs"] = balls_to_overs(values.pop("bowling_balls"))
         result[player_id] = values
     return result

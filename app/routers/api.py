@@ -11,7 +11,8 @@ from app.auth import current_user, require_user
 from app.clock import get_now
 from app.database import get_db
 from app.models import FantasyTeam, Gameweek, Player, User
-from app.scoring import DEFAULT_COST, latest_season, player_leaderboard, recalculate_player_stats, set_prices
+from app.scoring import (DEFAULT_COST, latest_season, player_breakdown, player_leaderboard, player_seasons,
+                         recalculate_player_stats, set_prices)
 from app.security import require_admin
 
 router = APIRouter(prefix="/api")
@@ -103,11 +104,17 @@ def list_players(db: Session = Depends(get_db)):
 
 
 @router.get("/players/{player_id}")
-def get_player(player_id: int, db: Session = Depends(get_db)):
+def get_player(player_id: int, season: str | None = None, db: Session = Depends(get_db)):
     player = db.get(Player, player_id)
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
-    return {**player_json(player), "points_breakdown": player.points_breakdown}
+    seasons = player_seasons(db, player)
+    season = season if season in seasons else (seasons[0] if seasons else None)
+    breakdown = player_breakdown(db, player, season)
+    for m in breakdown["matches"]:
+        m["date"] = m["date"].isoformat() if m["date"] else None
+    return {**player_json(player), "points_breakdown": player.points_breakdown,
+            "seasons": seasons, **breakdown}
 
 
 @router.get("/leaderboard")

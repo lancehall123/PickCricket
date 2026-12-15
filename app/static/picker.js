@@ -88,7 +88,14 @@
       const isPicked = picked.has(p.id);
       const li = el("li", "player-row" + (isPicked ? " picked" : ""));
       const who = el("span", "who");
-      who.append(el("b", "", p.name), el("small", "", sideOf(p)));
+      const name = el("a", "player-link", p.name);
+      name.href = `/players/${encodeURIComponent(p.id)}`;
+      name.target = "_blank";
+      name.rel = "noopener";
+      name.title = "Points breakdown (opens in a new tab)";
+      const nameLine = el("b");
+      nameLine.append(name);
+      who.append(nameLine, el("small", "", sideOf(p)));
       const pts = el("span", "pts", p.total_points);
       pts.append(el("small", "", "pts"));
       const full = !isPicked && picked.size >= data.teamSize;

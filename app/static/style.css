@@ -414,3 +414,34 @@ footer a { color: var(--pitch-600); }
 details.paste-one { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1rem; }
 details.paste-one summary { cursor: pointer; font-weight: 700; color: var(--pitch-700); margin-bottom: .75rem; }
 #pairs { margin-top: 1rem; }
+
+/* ---------- Player page ---------- */
+.crumb { margin: 0 0 .6rem; font-size: .9rem; }
+.hero .stats { row-gap: .75rem; }
+.season-pick { display: flex; gap: .35rem; flex-wrap: wrap; align-self: start; }
+.season-pick a { color: #fff; border: 1.5px solid rgba(255,255,255,.35); border-radius: 999px; padding: .3rem .8rem; font-size: .85rem; }
+.season-pick a:hover { text-decoration: none; background: rgba(255,255,255,.1); }
+.season-pick a[aria-current="page"] { background: var(--gold); border-color: var(--gold); color: var(--pitch-900); }
+.section-totals .stat { text-align: center; }
+.section-totals .stat b.neg { color: var(--red); }
+.match-card summary { gap: .85rem; }
+.match-when { font: 700 .95rem var(--display); min-width: 3.6rem; color: var(--muted); }
+.match-what { display: grid; min-width: 0; }
+.match-what b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match-what small { color: var(--muted); font-size: .8rem; }
+.match-card summary .points.neg, .lineup .pts.neg { color: var(--red); }
+.score-lines .who { display: flex; align-items: center; gap: .6rem; }
+.sec { font: 600 .68rem var(--display); text-transform: uppercase; letter-spacing: .08em; border-radius: 6px; padding: .12rem .4rem; min-width: 4.6rem; text-align: center; }
+.sec-batting { background: var(--pitch-100); color: var(--pitch-700); }
+.sec-bowling { background: #e6eef8; color: #1f4f82; }
+.sec-fielding { background: var(--gold-soft); color: #7a5a0e; }
+.pad { padding: .75rem 1.1rem; margin: 0; }
+a.player-link { color: var(--ink); }
+a.player-link:hover { color: var(--pitch-600); }
+@media (max-width: 560px) { .sec { min-width: 0; } .match-when { min-width: 2.8rem; } }
+@media (max-width: 560px) {
+  .section-totals { grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  .section-totals .card { padding: .7rem .4rem; }
+  .section-totals .stat b { font-size: 1.6rem; }
+  .section-totals .stat span { font-size: .68rem; }
+}

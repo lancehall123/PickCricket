@@ -460,3 +460,51 @@ def test_admin_har_upload_lists_results_without_data(client, db, tmp_path, monke
 
 def test_rules_page_explains_pairs(client):
     assert "Pairs (softball) matches" in client.get("/rules").text
+
+
+def _player_with_matches(db):
+    from datetime import date as d
+    db.add(Player(id=50, name="A Allrounder", external_id=5050, team="Crosby CC, Isle of Man 1st XI", cost=9.5))
+    db.add_all([
+        Match(id=500, result_id=9500, match_date=d(2026, 5, 20), home_team="Crosby CC, Isle of Man 1st XI",
+              away_team="Peel CC, Isle of Man 1st XI", grade="Midweek Premier", season="2026", is_pairs=False),
+        Match(id=501, result_id=9501, match_date=d(2026, 5, 23), home_team="Peel CC, Isle of Man Womens 1st XI",
+              away_team="Crosby CC, Isle of Man Womens 1st XI", grade="Women's Division", season="2026", is_pairs=True),
+        Match(id=502, result_id=9502, match_date=d(2025, 6, 1), home_team="X CC", away_team="Y CC",
+              grade="Midweek Premier", season="2025", is_pairs=False),
+    ])
+    db.add_all([
+        PlayerPerformance(match_id=500, player_id=5050, team_name="Crosby CC, Isle of Man 1st XI",
+                          batting_runs=54, batting_balls=38, batting_fours=6, batting_sixes=1, dismissal_text="c X b Y",
+                          bowling_overs=4, bowling_runs=22, bowling_wickets=3, bowling_dotballs=11, fielding_catches=1),
+        PlayerPerformance(match_id=501, player_id=5050, team_name="Crosby CC, Isle of Man Womens 1st XI",
+                          batting_runs=0, batting_balls=12, dismissal_text="rtn"),
+        PlayerPerformance(match_id=502, player_id=5050, team_name="X CC", batting_runs=10, batting_balls=10,
+                          dismissal_text="b Z"),
+    ])
+    db.commit()
+
+
+def test_player_page_breaks_down_points(client, db):
+    _player_with_matches(db)
+    html = client.get("/players/50").text
+    assert "A Allrounder" in html and "Crosby CC · 1st XI" in html
+    assert "<b>178</b>" in html                      # 2026 total: 178 + 0
+    assert "Crosby CC 1st XI v Peel CC 1st XI" in html and "Pairs" in html
+    assert "3 wickets" in html and "+60" in html and "(+20 each)" not in html
+    assert "Played, but didn" in html                # the pairs 0 off 12: no duck penalty
+    assert 'href="?season=2025"' in html
+    assert "<b>14</b>" in client.get("/players/50?season=2025").text   # 10 runs + strike rate 100 (+4)
+
+
+def test_player_page_404(client):
+    assert client.get("/players/9999").status_code == 404
+
+
+def test_player_api_includes_breakdown(client, db):
+    _player_with_matches(db)
+    body = client.get("/api/players/50?season=2026").json()
+    assert body["seasons"] == ["2026", "2025"] and body["total"] == 178 and body["played"] == 2
+    assert body["by_section"]["Bowling"] > 0
+    first = body["matches"][0]
+    assert first["date"] == "2026-05-23" and first["pairs"] is True
