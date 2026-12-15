@@ -202,6 +202,9 @@ def save_scorecard(db: Session, match_json: dict, result_id: int) -> str | None:
     if match is None:
         match = Match(id=match_id, result_id=result_id)
         db.add(match)
+    elif result_id and match.result_id != result_id:
+        # The newer number wins: callers check no other match already has it.
+        match.result_id = result_id
     match.match_date = parse_date(match_json.get("date1"))
     match.home_team = match_json.get("home_name", "")
     match.away_team = match_json.get("away_name", "")
@@ -339,6 +342,58 @@ def import_pasted_scorecard(db: Session, text: str, result_ref: str = "",
     summary = _save_checked(db, data, result_id_of(data, result_ref), cache_dir or CACHE_DIR)
     recalculate_player_stats(db, season=summary["season"])
     return summary
+
+
+def repair_result_ids(db: Session, cache_dir: Path | None = None, dry_run: bool = False) -> list[str]:
+    """Set each match's result number from its saved scorecard, and tidy the saved files.
+
+    Early pasted scorecards took the result number from a typed link, which was
+    sometimes the match's internal id or a typo. Every scorecard carries its
+    own result number (external_match_id), so use that.
+    """
+    cache_dir = cache_dir or CACHE_DIR
+    changes: list[str] = []
+    by_match: dict[int, tuple[int, Path]] = {}
+    stale: list[Path] = []
+    for path in sorted(cache_dir.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        rid, mid = data.get("external_match_id"), data.get("match_id")
+        if not (isinstance(rid, int) and rid > 0 and mid):
+            continue
+        by_match[mid] = (rid, path)
+        if path.stem != str(rid):
+            stale.append(path)
+
+    for mid, (rid, path) in by_match.items():
+        match = db.get(Match, mid)
+        if match is None or match.result_id == rid:
+            continue
+        holder = db.query(Match).filter(Match.result_id == rid, Match.id != mid).first()
+        if holder is not None:
+            changes.append(f"match {mid}: wanted result {rid}, but match {holder.id} has it; left alone")
+            continue
+        changes.append(f"match {mid}: result {match.result_id} -> {rid}")
+        if not dry_run:
+            match.result_id = rid
+            db.flush()
+
+    for path in stale:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        target = _cache_path(cache_dir, data["external_match_id"])
+        if target.exists():
+            changes.append(f"remove duplicate file {path.name} (same scorecard as {target.name})")
+            if not dry_run:
+                path.unlink()
+        else:
+            changes.append(f"rename file {path.name} -> {target.name}")
+            if not dry_run:
+                path.rename(target)
+    if not dry_run:
+        db.commit()
+    return changes
 
 
 # --- Importing many scorecards from a browser HAR file ---------------------

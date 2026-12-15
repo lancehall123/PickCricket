@@ -51,6 +51,9 @@ def main(argv=None) -> int:
     admin.add_argument("--remove", action="store_true")
     backup = sub.add_parser("backup", help="Copy the SQLite database safely while the app runs")
     backup.add_argument("file")
+    repair = sub.add_parser("repair-results",
+                            help="Fix match result numbers from the saved scorecards")
+    repair.add_argument("--dry-run", action="store_true", help="Only show what would change")
     args = parser.parse_args(argv)
 
     if args.command == "backup":
@@ -66,6 +69,12 @@ def main(argv=None) -> int:
             user = _get_user(db, args.username)
             auth.set_password(db, user, _ask_password())
             print(f"Password reset for {user.username}.")
+        elif args.command == "repair-results":
+            from app.loader import repair_result_ids
+            changes = repair_result_ids(db, dry_run=args.dry_run)
+            for line in changes:
+                print(line)
+            print(f"{len(changes)} change(s){' would be made' if args.dry_run else ' made'}.")
         elif args.command == "set-admin":
             user = _get_user(db, args.username)
             user.is_admin = not args.remove

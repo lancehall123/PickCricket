@@ -385,3 +385,37 @@ def test_saving_records_pairs_from_the_match_format(db, match_json, tmp_path, fm
     data["match_format_id"] = fmt
     loader.import_pasted_scorecard(db, json.dumps(data), "", cache_dir=tmp_path)
     assert db.get(Match, 1).is_pairs is expected
+
+
+def test_saving_again_corrects_a_wrong_result_number(db, match_json, tmp_path):
+    loader.import_pasted_scorecard(db, json.dumps(match_json), "1", cache_dir=tmp_path)   # typed wrong number
+    assert db.get(Match, 1).result_id == 1
+    loader.import_har(db, _har(_entry(SC_URL.format(1), json.dumps(_numbered(match_json)))), cache_dir=tmp_path)
+    assert db.get(Match, 1).result_id == 7668878
+
+
+def test_repair_result_ids_from_saved_scorecards(db, match_json, tmp_path):
+    good = _numbered(match_json, 7668878, 1)
+    db.add(Match(id=1, result_id=1, match_date=__import__("datetime").date(2026, 5, 23)))
+    db.commit()
+    (tmp_path / "1.json").write_text(json.dumps(good), encoding="utf-8")          # saved under the wrong number
+    assert loader.repair_result_ids(db, cache_dir=tmp_path, dry_run=True) == [
+        "match 1: result 1 -> 7668878", "rename file 1.json -> 7668878.json"]
+    assert db.get(Match, 1).result_id == 1 and (tmp_path / "1.json").exists()   # dry run changed nothing
+    loader.repair_result_ids(db, cache_dir=tmp_path)
+    db.expire_all()
+    assert db.get(Match, 1).result_id == 7668878
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["7668878.json"]
+    assert loader.repair_result_ids(db, cache_dir=tmp_path) == []                  # nothing left to do
+
+
+def test_repair_removes_duplicate_files_and_respects_other_matches(db, match_json, tmp_path):
+    from datetime import date
+    db.add_all([Match(id=1, result_id=1, match_date=date(2026, 5, 23)),
+                Match(id=2, result_id=7668878, match_date=date(2026, 5, 23))])
+    db.commit()
+    (tmp_path / "1.json").write_text(json.dumps(_numbered(match_json, 7668878, 1)), encoding="utf-8")
+    (tmp_path / "7668878.json").write_text(json.dumps(_numbered(match_json, 7668878, 1)), encoding="utf-8")
+    changes = loader.repair_result_ids(db, cache_dir=tmp_path)
+    assert "left alone" in changes[0] and db.get(Match, 1).result_id == 1
+    assert "remove duplicate file 1.json" in changes[1]
