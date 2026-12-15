@@ -39,7 +39,7 @@ from urllib3.util.retry import Retry
 from app.database import SessionLocal, init_db
 from app.models import Match, Player, PlayerPerformance
 from app.scoring import (PAIRS_FORMAT_ID, balls_to_overs, looks_like_pairs, overs_to_balls,
-                         recalculate_player_stats)
+                         recalculate_player_stats, refresh_display_names)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.environ.get("SCORECARD_DIR", REPO_ROOT / "data" / "scorecards"))
@@ -199,6 +199,36 @@ def parse_performances(match_json: dict) -> dict[int, dict]:
 
 # --- Saving -----------------------------------------------------------------
 
+def _full_name(member: dict) -> str | None:
+    """A team-list entry's full name, e.g. "Kieran Hall", tidied."""
+    name = member.get("player_name2") or " ".join(
+        part for part in (member.get("f_name"), member.get("l_name")) if part)
+    name = " ".join((name or "").split())
+    return name or None
+
+
+def fill_full_names(db: Session, cache_dir: Path | None = None) -> int:
+    """Fill in players' full names from saved scorecards. Returns how many changed."""
+    changed = 0
+    for path in sorted((cache_dir or CACHE_DIR).glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for team in data.get("MatchTeams", []) or []:
+            for member in team.get("TeamMembers", []) or []:
+                full = _full_name(member)
+                if not full or not _registered(member.get("player_id")):
+                    continue
+                player = db.query(Player).filter_by(external_id=member["player_id"]).first()
+                if player and player.full_name != full:
+                    player.full_name = full
+                    changed += 1
+    db.commit()
+    refresh_display_names(db.get_bind())
+    return changed
+
+
 def save_scorecard(db: Session, match_json: dict, result_id: int) -> str | None:
     """Insert or update a match, its players and their performances.
 
@@ -235,12 +265,16 @@ def save_scorecard(db: Session, match_json: dict, result_id: int) -> str | None:
             name = member.get("player_name3") or member.get("player_name")
             if not _registered(external_id) or not name:
                 continue
+            full_name = _full_name(member)
             player = db.query(Player).filter_by(external_id=external_id).first()
             if player is None:
-                db.add(Player(name=name, external_id=external_id, team=team_name,
+                db.add(Player(name=name, full_name=full_name, external_id=external_id, team=team_name,
                               profile_image_url=member.get("profile_image_url")))
-            elif team_name:
-                player.team = team_name  # follow players who move club
+            else:
+                if team_name:
+                    player.team = team_name  # follow players who move club
+                if full_name:
+                    player.full_name = full_name
     db.flush()
 
     for player_id, values in parse_performances(match_json).items():

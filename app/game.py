@@ -224,7 +224,7 @@ def team_gameweek_breakdown(db: Session, team_id: int, gw: Gameweek,
         base = points.get(pick.player_id, 0)
         out.append(PlayerWeek(
             player_id=pick.player_id,
-            name=pick.player.name,
+            name=pick.player.display_name or pick.player.name,
             is_captain=pick.is_captain,
             points=base * CAPTAIN_MULTIPLIER if pick.is_captain else base,
         ))

@@ -12,7 +12,10 @@ class Player(Base):
     __tablename__ = "players"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False)
+    name = Column(String, nullable=False)          # as on scorecards, e.g. "K Hall"
+    full_name = Column(String, nullable=True)      # e.g. "Kieran Hall", from scorecard team lists
+    # What the site shows: `name`, or something longer when several players share it.
+    display_name = Column(String, nullable=True)
     # Play-Cricket's player id. Unique: performances refer to players by it.
     external_id = Column(Integer, nullable=True, unique=True)
     team = Column(String, nullable=True)

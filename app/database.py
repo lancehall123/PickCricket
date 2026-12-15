@@ -35,6 +35,7 @@ _ADDED_COLUMNS = {
     "fantasy_team_players": {"is_captain": "BOOLEAN NOT NULL DEFAULT 0"},
     "fantasy_teams": {"user_id": "INTEGER REFERENCES users(id)"},
     "matches": {"is_pairs": "BOOLEAN"},
+    "players": {"full_name": "VARCHAR", "display_name": "VARCHAR"},
 }
 
 
@@ -60,8 +61,9 @@ def init_db(bind=engine):
         ))
 
     # Work out which older matches were pairs cricket, from their scorecards.
-    from app.scoring import backfill_pairs
+    from app.scoring import backfill_pairs, refresh_display_names
     backfill_pairs(bind)
+    refresh_display_names(bind)
 
 
 def get_db():

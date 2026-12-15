@@ -49,7 +49,8 @@ class GenerateGameweeks(BaseModel):
 def player_json(p: Player) -> dict:
     return {
         "id": p.id,
-        "name": p.name,
+        "name": p.display_name or p.name,
+        "short_name": p.name,
         "team": p.team,
         "club": split_team(p.team)[0],
         "side": split_team(p.team)[1],

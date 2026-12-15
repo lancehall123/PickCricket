@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}{{ player.name }}{% endblock %}
+{% block title %}{{ info.name }}{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/players">← All players</a></p>
 <section class="hero hero-slim">
   <div>
     <div class="eyebrow">{{ [info.club, info.side] | select | join(" · ") or "Player" }}</div>
-    <h1>{{ player.name }}</h1>
+    <h1>{{ info.name }}</h1>
     <div class="stats">
       <div class="stat"><b>{{ b.total }}</b><span>Points{% if b.season %} {{ b.season }}{% endif %}</span></div>
       <div class="stat"><b>{{ b.played }}</b><span>Matches</span></div>

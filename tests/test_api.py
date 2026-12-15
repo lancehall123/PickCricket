@@ -508,3 +508,15 @@ def test_player_api_includes_breakdown(client, db):
     assert body["by_section"]["Bowling"] > 0
     first = body["matches"][0]
     assert first["date"] == "2026-05-23" and first["pairs"] is True
+
+
+def test_players_with_the_same_name_are_told_apart_on_pages(client, db):
+    from app.scoring import refresh_display_names
+    db.add_all([Player(id=71, name="K Hall", full_name="Kieran Hall", external_id=7101, team="Crosby CC 1st XI"),
+                Player(id=72, name="K Hall", full_name="Keith Hall", external_id=7102, team="Crosby CC 1st XI")])
+    db.commit()
+    refresh_display_names(db.get_bind())
+    db.expire_all()
+    names = {p["id"]: p["name"] for p in client.get("/api/players").json()["players"]}
+    assert names[71] == "Kieran Hall" and names[72] == "Keith Hall"
+    assert "<h1>Keith Hall</h1>" in client.get("/players/72").text

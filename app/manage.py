@@ -54,6 +54,7 @@ def main(argv=None) -> int:
     repair = sub.add_parser("repair-results",
                             help="Fix match result numbers from the saved scorecards")
     repair.add_argument("--dry-run", action="store_true", help="Only show what would change")
+    sub.add_parser("fill-names", help="Fill in players' full names from the saved scorecards")
     args = parser.parse_args(argv)
 
     if args.command == "backup":
@@ -75,6 +76,9 @@ def main(argv=None) -> int:
             for line in changes:
                 print(line)
             print(f"{len(changes)} change(s){' would be made' if args.dry_run else ' made'}.")
+        elif args.command == "fill-names":
+            from app.loader import fill_full_names
+            print(f"Full names updated for {fill_full_names(db)} player(s).")
         elif args.command == "set-admin":
             user = _get_user(db, args.username)
             user.is_admin = not args.remove

@@ -436,3 +436,17 @@ def test_bowlers_who_did_not_bat_get_their_own_team(match_json):
     for pid, values in perfs.items():
         own = next(t["team_name"] for t in data["MatchTeams"] if any(m["player_id"] == pid for m in t["TeamMembers"]))
         assert values["team_name"] == own
+
+
+def test_full_names_are_saved_and_filled_from_saved_scorecards(db, match_json, tmp_path):
+    data = _numbered(match_json)
+    member = data["MatchTeams"][0]["TeamMembers"][0]
+    member["player_name2"] = "  Kieran   Hall "
+    loader.import_pasted_scorecard(db, json.dumps(data), "", cache_dir=tmp_path)
+    player = db.query(Player).filter_by(external_id=member["player_id"]).one()
+    assert player.full_name == "Kieran Hall"
+    player.full_name = None
+    db.commit()
+    assert loader.fill_full_names(db, cache_dir=tmp_path) >= 1
+    db.expire_all()
+    assert db.query(Player).filter_by(external_id=member["player_id"]).one().full_name == "Kieran Hall"

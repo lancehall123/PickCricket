@@ -280,7 +280,7 @@ def player_leaderboard(db: Session, season: str | None = None) -> list[dict]:
         if p.player_id is None:
             continue
         # Keyed by the player's id, not their name: several players share names like "K Hall".
-        name = p.player.name if p.player else f"ID {p.player_id}"
+        name = (p.player.display_name or p.player.name) if p.player else f"ID {p.player_id}"
         score = score_performance(p)
         entry = players.setdefault(p.player_id, {
             "id": p.player.id if p.player else None, "player": name,
@@ -342,6 +342,7 @@ def recalculate_player_stats(db: Session, season: str | None = None) -> int:
         player.total_points = totals.get(pid, 0)
         player.points_breakdown = "; ".join(breakdowns.get(pid, []))
     db.commit()
+    refresh_display_names(db.get_bind())
     return len(players)
 
 
@@ -421,3 +422,62 @@ def player_seasons(db: Session, player: Player) -> list[str]:
             .filter(PlayerPerformance.player_id == player.external_id, Match.season.isnot(None))
             .distinct().all())
     return sorted((r[0] for r in rows if r[0]), reverse=True)
+
+
+def _norm(name: str | None) -> str:
+    return " ".join((name or "").split()).lower()
+
+
+def display_names(players: list[Player]) -> dict[int, str]:
+    """What to call each player: their scorecard name, unless others share it.
+
+    Players who share a name ("K Hall") are shown by full name ("Kieran Hall")
+    where that tells them apart, otherwise by name and side ("K Hall (Peel CC
+    1st XI)"), numbered as a last resort.
+    """
+    from app.names import short_team
+
+    groups: dict[str, list[Player]] = defaultdict(list)
+    for p in players:
+        groups[_norm(p.name)].append(p)
+    out: dict[int, str] = {}
+    for group in groups.values():
+        if len(group) == 1:
+            out[group[0].id] = group[0].name
+            continue
+        full_counts = defaultdict(int)
+        for p in group:
+            full_counts[_norm(p.full_name)] += 1
+        labels = {}
+        for p in group:
+            if p.full_name and full_counts[_norm(p.full_name)] == 1:
+                labels[p.id] = p.full_name
+            else:
+                side = short_team(p.team)
+                labels[p.id] = f"{p.name} ({side})" if side else p.name
+        seen = defaultdict(int)
+        counts = defaultdict(int)
+        for label in labels.values():
+            counts[_norm(label)] += 1
+        for p in sorted(group, key=lambda p: p.id):
+            label = labels[p.id]
+            if counts[_norm(label)] > 1:
+                seen[_norm(label)] += 1
+                label = f"{label} {seen[_norm(label)]}"
+            out[p.id] = label
+    return out
+
+
+def refresh_display_names(bind) -> int:
+    """Store every player's display name. Returns how many changed."""
+    from sqlalchemy.orm import Session as _Session
+    with _Session(bind=bind) as db:
+        players = db.query(Player).all()
+        names = display_names(players)
+        changed = 0
+        for p in players:
+            if p.display_name != names[p.id]:
+                p.display_name = names[p.id]
+                changed += 1
+        db.commit()
+        return changed

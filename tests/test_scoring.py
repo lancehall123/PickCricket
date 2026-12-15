@@ -319,3 +319,37 @@ def test_leaderboard_keeps_players_with_the_same_name_apart(db):
     db.commit()
     board = player_leaderboard(db, "2026")
     assert [(e["id"], e["player"]) for e in board] == [(1, "K Hall"), (2, "K Hall")]
+
+
+def _p(id, name, full=None, team=None):
+    return Player(id=id, name=name, full_name=full, team=team, external_id=1000 + id)
+
+
+def test_display_names_only_change_for_shared_names():
+    from app.scoring import display_names
+    names = display_names([
+        _p(1, "K Hall", "Kieran Hall", "Crosby CC, Isle of Man 1st XI"),
+        _p(2, "K Hall", "Keith Hall", "Crosby CC, Isle of Man 1st XI"),
+        _p(3, "J Smith", "John Smith"),
+    ])
+    assert names == {1: "Kieran Hall", 2: "Keith Hall", 3: "J Smith"}
+
+
+def test_display_names_fall_back_to_side_then_numbers():
+    from app.scoring import display_names
+    names = display_names([
+        _p(1, "K Hall", None, "Crosby CC, Isle of Man 1st XI"),
+        _p(2, "K Hall", None, "Peel CC, Isle of Man 2nd XI"),
+        _p(3, "A Bee", "Alex Bee", "Peel CC, Isle of Man 1st XI"),
+        _p(4, "A Bee", "Alex Bee", "Peel CC, Isle of Man 1st XI"),   # same full name and side
+    ])
+    assert names[1] == "K Hall (Crosby CC 1st XI)" and names[2] == "K Hall (Peel CC 2nd XI)"
+    assert {names[3], names[4]} == {"A Bee (Peel CC 1st XI) 1", "A Bee (Peel CC 1st XI) 2"}
+
+
+def test_recalculating_refreshes_display_names(db):
+    db.add_all([_p(1, "K Hall", "Kieran Hall"), _p(2, "K Hall", "Keith Hall")])
+    db.commit()
+    recalculate_player_stats(db)
+    db.expire_all()
+    assert sorted(p.display_name for p in db.query(Player)) == ["Keith Hall", "Kieran Hall"]
