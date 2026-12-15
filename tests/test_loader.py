@@ -259,3 +259,84 @@ def test_ad_hoc_players_are_left_out(db, match_json, tmp_path):
     assert db.query(Player).filter(Player.external_id < 0).count() == 0
     assert db.query(PlayerPerformance).filter(PlayerPerformance.player_id < 0).count() == 0
     assert db.query(PlayerPerformance).count() == 22
+
+
+# --- Result number taken from the scorecard itself ---
+
+def _numbered(match_json, result_id=7668878, match_id=1):
+    data = copy.deepcopy(match_json)
+    data["external_match_id"] = result_id
+    data["match_id"] = match_id
+    return data
+
+
+def test_paste_without_link_uses_the_scorecards_own_result_number(db, match_json, tmp_path):
+    r = loader.import_pasted_scorecard(db, json.dumps(_numbered(match_json)), "", cache_dir=tmp_path)
+    assert r["result_id"] == 7668878
+
+
+def test_paste_without_link_or_number_asks_for_the_link(db, match_json, tmp_path):
+    with pytest.raises(loader.ScorecardError, match="link"):
+        loader.import_pasted_scorecard(db, json.dumps(match_json), "", cache_dir=tmp_path)
+
+
+def test_link_and_scorecard_for_different_games_is_refused(db, match_json, tmp_path):
+    with pytest.raises(loader.ScorecardError, match="same game"):
+        loader.import_pasted_scorecard(db, json.dumps(_numbered(match_json)), "1234", cache_dir=tmp_path)
+    assert db.query(Match).count() == 0
+
+
+# --- HAR upload ---
+
+def _entry(url, body, base64_body=False):
+    import base64
+    content = {"size": len(body), "mimeType": "application/json"}
+    if base64_body:
+        content.update(text=base64.b64encode(body.encode()).decode(), encoding="base64")
+    else:
+        content["text"] = body
+    return {"request": {"method": "GET", "url": url,
+                        "headers": [{"name": "X-Secret-Header", "value": "do-not-keep"}]},
+            "response": {"status": 200, "content": content}}
+
+
+def _har(*entries):
+    return json.dumps({"log": {"version": "1.2", "entries": list(entries)}}, indent=2).encode()
+
+
+SC_URL = "https://api.resultsvault.co.uk/rv/130000/matches/{}/?apiid=1003&strmflg=3"
+
+
+def test_har_import_saves_every_scorecard_once(db, match_json, tmp_path):
+    a, b = _numbered(match_json, 7668878, 1), _numbered(match_json, 7668879, 2)
+    raw = _har(
+        _entry("https://crosbyiom.play-cricket.com/website/results/7668878", "<html>page</html>"),
+        _entry("https://api.resultsvault.co.uk/rv/mappings/4/12/7668878/?apiid=1003", '{"object_id1": 1}'),
+        _entry(SC_URL.format(1), json.dumps(a)),
+        _entry(SC_URL.format(2), json.dumps(b), base64_body=True),
+        _entry(SC_URL.format(1), json.dumps(a)),                 # visited twice
+        _entry(SC_URL.format(3), '{"match_id": 3}'),            # partial response
+    )
+    r = loader.import_har(db, raw, cache_dir=tmp_path)
+    assert sorted(m["result_id"] for m in r.saved) == [7668878, 7668879]
+    assert r.problems == [] and r.not_scorecards == 1
+    assert db.query(Match).count() == 2
+    cached = " ".join(f.read_text(encoding="utf-8") for f in tmp_path.iterdir())
+    assert "do-not-keep" not in cached            # nothing but the scorecards is kept
+    assert db.query(Player).filter(Player.total_points != 0).count() > 0
+
+
+def test_har_scorecard_without_result_number_is_reported(db, match_json, tmp_path):
+    r = loader.import_har(db, _har(_entry(SC_URL.format(1), json.dumps(match_json))), cache_dir=tmp_path)
+    assert r.saved == [] and len(r.problems) == 1 and "link" in r.problems[0]
+
+
+@pytest.mark.parametrize("raw", [b"not a har", b"[1,2,3]", b'{"something": "else"}'])
+def test_non_har_file_is_refused(db, tmp_path, raw):
+    with pytest.raises(loader.ScorecardError, match="not a HAR file"):
+        loader.import_har(db, raw, cache_dir=tmp_path)
+
+
+def test_har_with_no_scorecards_saves_nothing(db, tmp_path):
+    r = loader.import_har(db, _har(_entry("https://example.com/", "hi")), cache_dir=tmp_path)
+    assert (r.saved, r.problems, r.not_scorecards) == ([], [], 0)

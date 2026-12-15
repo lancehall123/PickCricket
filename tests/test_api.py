@@ -397,3 +397,47 @@ def test_rules_page_shows_the_live_scoring_values(client):
         dismissal_text="c Fielder b Bowler", bowling_overs=4, bowling_runs=22,
         bowling_wickets=3, bowling_dotballs=11, fielding_catches=1))
     assert f"<b>{example.points}</b>" in html
+
+
+def _har_with(scorecard: dict) -> bytes:
+    import json
+    url = "https://api.resultsvault.co.uk/rv/130000/matches/1/?apiid=1003&strmflg=3"
+    return json.dumps({"log": {"entries": [{"request": {"url": url},
+                                             "response": {"content": {"text": json.dumps(scorecard)}}}]}}).encode()
+
+
+def test_admin_har_upload(client, db, tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    from app import loader
+    monkeypatch.setattr(loader, "CACHE_DIR", tmp_path)
+    data = json.loads((Path(__file__).parent / "fixtures" / "match_sample.json").read_text(encoding="utf-8"))
+    data["external_match_id"] = 7668878
+    _make_admin(db, client)
+    res = client.post("/admin/har", data={"csrf": csrf_of(client, "/admin")},
+                      files={"har": ("results.har", _har_with(data), "application/json")})
+    assert res.status_code == 200 and "Saved 1 match (1 new, 0 updated)" in res.text
+    assert "7668878" in res.text
+    res = client.post("/admin/har", data={"csrf": csrf_of(client, "/admin")},
+                      files={"har": ("notes.txt", b"hello", "text/plain")})
+    assert "not a HAR file" in res.text
+
+
+def test_non_admin_cannot_upload_har(client):
+    signup(client)
+    res = client.post("/admin/har", data={"csrf": csrf_of(client, "/account")},
+                      files={"har": ("x.har", b"{}", "application/json")})
+    assert res.status_code == 403
+
+
+def test_admin_paste_without_link(client, db, tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    from app import loader
+    monkeypatch.setattr(loader, "CACHE_DIR", tmp_path)
+    data = json.loads((Path(__file__).parent / "fixtures" / "match_sample.json").read_text(encoding="utf-8"))
+    data["external_match_id"] = 7668878
+    _make_admin(db, client)
+    res = client.post("/admin/scorecard", data={"result": "", "scorecard": json.dumps(data),
+                                                "csrf": csrf_of(client, "/admin")})
+    assert "Saved Home CC v Away CC" in res.text

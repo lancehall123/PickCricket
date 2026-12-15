@@ -23,11 +23,17 @@ python -m app.manage create-user <username> --admin
 ## Load match data
 
 > **Note (December 2026):** the results site now shows a browser check before
-> its pages, so the online loader below can no longer fetch results. Use the
-> **Add a scorecard** form on the Admin page instead: open each result in your
-> browser, copy the scorecard response from the dev tools Network tab, and
-> paste it with the result link. The form explains each step. The loader's
-> `--offline` mode still works for scorecards saved that way.
+> its pages, so the online loader below can no longer fetch results. Add
+> results from the **Add match results** section of the Admin page instead:
+>
+> - **Many at once:** with the browser's dev tools Network tab open and
+>   *Preserve log* ticked, open each result page, then export the Network tab
+>   as a HAR file and upload it. Every scorecard in the file is saved; nothing
+>   else in the file is kept. HAR files can hold sign-in details, so delete
+>   them afterwards.
+> - **One at a time:** paste a single scorecard response.
+>
+> The loader's `--offline` mode still works for scorecards saved that way.
 
 
 The loader needs the `X-IAS-API-REQUEST` header value the results site sends

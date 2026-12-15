@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -321,6 +321,34 @@ def admin_scorecard(request: Request, result: str = Form(""), scorecard: str = F
     action = "Updated" if r["updated"] else "Saved"
     flash(request, f"{action} {r['home']} v {r['away']} on {r['date']:%d %b %Y} "
                    f"(season {r['season']}, {r['players']} players). Points updated.", where="scorecard")
+    return redirect("/admin#scorecard")
+
+
+@router.post("/admin/har")
+def admin_har(request: Request, har: UploadFile = File(...), csrf: str = Form(""),
+              db: Session = Depends(get_db), user: User | None = Depends(current_user)):
+    _admin_only(user)
+    auth.check_csrf(request, csrf)
+    raw = har.file.read(loader.MAX_HAR_BYTES + 1)
+    try:
+        r = loader.import_har(db, raw)
+    except loader.ScorecardError as e:
+        flash(request, str(e), "error", where="scorecard")
+        return redirect("/admin#scorecard")
+    finally:
+        del raw
+    if not r.saved and not r.problems:
+        flash(request, "No match scorecards were found in that file. With the Network tab open and "
+                       "Preserve log ticked, open each result page and wait for its scorecard to load "
+                       "before exporting.", "error", where="scorecard")
+        return redirect("/admin#scorecard")
+    new = sum(1 for m in r.saved if not m["updated"])
+    parts = [f"Saved {len(r.saved)} match{'es' if len(r.saved) != 1 else ''} "
+             f"({new} new, {len(r.saved) - new} updated). Points updated."]
+    if r.problems:
+        parts.append(f"{len(r.problems)} could not be saved: " + "; ".join(r.problems[:3])
+                     + (" …" if len(r.problems) > 3 else ""))
+    flash(request, " ".join(parts), "error" if r.problems and not r.saved else "ok", where="scorecard")
     return redirect("/admin#scorecard")
 
 

@@ -11,22 +11,39 @@
   <div class="card stat"><b>{{ players }}</b><span>Players</span></div>
 </div>
 
-<form class="card" id="scorecard" method="post" action="/admin/scorecard">
-  <h2 class="first">Add a scorecard</h2>
+<section class="card" id="scorecard">
+  <h2 class="first">Add match results</h2>
   {% if flash and flash.where == "scorecard" %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
+
+  <h3>Many at once <span class="pill cost">quickest</span></h3>
   <ol class="muted steps-list">
-    <li>Open the match result in your browser (a link ending in <code>/website/results/</code> and a number) and wait for it to load.</li>
-    <li>Press F12, open the <strong>Network</strong> tab and type <code>matches</code> in its filter box. Reload the page if the list is empty.</li>
-    <li>Click the request to <code>api.resultsvault.co.uk/rv/130000/matches/…</code>, open <strong>Response</strong>, select all of it and copy.</li>
-    <li>Paste the result link and the response below.</li>
+    <li>In Chrome or Edge, open the club's <strong>results</strong> page. Press <strong>F12</strong>, open the <strong>Network</strong> tab and tick <strong>Preserve log</strong>.</li>
+    <li>Click into each result you want to add and wait for its scorecard to appear, then go back and open the next. As many as you like.</li>
+    <li>In the Network tab, click <strong>Export HAR</strong> (the download-arrow button) and save the file. <em>Sanitized</em> is fine.</li>
+    <li>Upload that file here. Only the scorecards are read from it; the file itself is not kept.</li>
   </ol>
-  <input type="hidden" name="csrf" value="{{ csrf }}" />
-  <div class="stacked">
-    <label>Result link or number <input type="text" name="result" required placeholder="https://crosbyiom.play-cricket.com/website/results/7668878" /></label>
-    <label>Scorecard data <textarea name="scorecard" rows="6" required spellcheck="false" placeholder='{"__type": "Match:...", ...}'></textarea></label>
-    <div><button class="button" type="submit">Save scorecard</button></div>
-  </div>
-</form>
+  <form class="upload-row" method="post" action="/admin/har" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf }}" />
+    <label class="file-pick">HAR file <input type="file" name="har" accept=".har,application/json" required /></label>
+    <button class="button gold" type="submit">Upload and save matches</button>
+  </form>
+  <p class="hint">HAR files can include sign-in details for the pages you visited, so delete the file afterwards and don't share it.</p>
+
+  <details class="paste-one">
+    <summary>Or paste one scorecard</summary>
+    <ol class="muted steps-list">
+      <li>Open the match result and wait for it to load. Press F12, open <strong>Network</strong> and type <code>matches</code> in its filter box. Reload if the list is empty.</li>
+      <li>Click the request to <code>api.resultsvault.co.uk/rv/130000/matches/…</code>, open <strong>Response</strong>, select all of it and copy.</li>
+    </ol>
+    <form class="stacked" method="post" action="/admin/scorecard">
+      <input type="hidden" name="csrf" value="{{ csrf }}" />
+      <label>Scorecard data <textarea name="scorecard" rows="6" required spellcheck="false" placeholder='{"__type": "CMatch:...", ...}'></textarea></label>
+      <label>Result link <span class="hint">Optional: only needed if the site says so</span>
+        <input type="text" name="result" placeholder="https://crosbyiom.play-cricket.com/website/results/7668878" /></label>
+      <div><button class="button" type="submit">Save scorecard</button></div>
+    </form>
+  </details>
+</section>
 
 {% if recent %}
 <h2>Latest matches</h2>

@@ -405,3 +405,11 @@ footer a { color: var(--pitch-600); }
   .week-strip li { padding: .45rem .1rem; min-height: 54px; }
   .week-strip .match span { font-size: .6rem; }
 }
+
+/* Admin: adding results */
+#scorecard h3 { margin-top: 1rem; display: flex; align-items: center; gap: .5rem; }
+.upload-row { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; margin-bottom: .5rem; }
+.file-pick { flex: 1 1 260px; }
+.file-pick input[type=file] { font: inherit; font-weight: 400; padding: .55rem; border: 1.5px dashed #d8d2c0; border-radius: 10px; background: #fff; width: 100%; }
+details.paste-one { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+details.paste-one summary { cursor: pointer; font-weight: 700; color: var(--pitch-700); margin-bottom: .75rem; }

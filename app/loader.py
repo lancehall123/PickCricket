@@ -17,6 +17,7 @@ Player prices are not changed: set them with POST /admin/prices.
 from __future__ import annotations
 
 import argparse
+import base64
 import gzip
 import json
 import os
@@ -275,36 +276,36 @@ def check_scorecard(data) -> dict:
     return data
 
 
-def import_pasted_scorecard(db: Session, text: str, result_ref: str,
-                            cache_dir: Path | None = None) -> dict:
-    """Save a scorecard pasted from the browser. Returns a short summary."""
-    if len(text.encode("utf-8")) > MAX_PASTE_BYTES:
-        raise ScorecardError("That is far too large to be one scorecard.")
-    result_id = parse_result_ref(result_ref)
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise ScorecardError("That is not valid scorecard data. Copy the whole response "
-                             "(it starts with { and ends with }).")
-    data = check_scorecard(data)
+def result_id_of(data: dict, result_ref: str = "") -> int:
+    """The results-site result number: from the link if given, else from the scorecard itself."""
+    from_data = data.get("external_match_id")
+    from_data = from_data if isinstance(from_data, int) and from_data > 0 else None
+    if (result_ref or "").strip():
+        result_id = parse_result_ref(result_ref)
+        if from_data and from_data != result_id:
+            raise ScorecardError(f"The link is for result {result_id} but the scorecard is for result "
+                                 f"{from_data}. Check they are for the same game.")
+        return result_id
+    if from_data:
+        return from_data
+    raise ScorecardError("This scorecard does not say which result it is. Paste the result's link as well.")
 
+
+def _save_checked(db: Session, data: dict, result_id: int, cache_dir: Path) -> dict:
+    """Save one checked scorecard (no points recalculation). Returns a short summary."""
     clash = db.query(Match).filter(Match.result_id == result_id, Match.id != data["match_id"]).first()
     if clash:
         raise ScorecardError(f"Result {result_id} is already saved for a different match. "
                              "Check that the link and the scorecard are for the same game.")
     already = db.get(Match, data["match_id"]) is not None
-
     try:
         season = save_scorecard(db, data, result_id)
     except Exception:
         db.rollback()
         raise ScorecardError("The scorecard could not be read. Check you copied the whole response.")
 
-    cache_dir = cache_dir or CACHE_DIR
     cache_dir.mkdir(parents=True, exist_ok=True)
     _cache_path(cache_dir, result_id).write_text(json.dumps(data), encoding="utf-8")
-
-    recalculate_player_stats(db, season=season)
     return {
         "result_id": result_id,
         "match_id": data["match_id"],
@@ -315,6 +316,99 @@ def import_pasted_scorecard(db: Session, text: str, result_ref: str,
         "players": len(parse_performances(data)),
         "updated": already,
     }
+
+
+def import_pasted_scorecard(db: Session, text: str, result_ref: str = "",
+                            cache_dir: Path | None = None) -> dict:
+    """Save a scorecard pasted from the browser. Returns a short summary."""
+    if len(text.encode("utf-8")) > MAX_PASTE_BYTES:
+        raise ScorecardError("That is far too large to be one scorecard.")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise ScorecardError("That is not valid scorecard data. Copy the whole response "
+                             "(it starts with { and ends with }).")
+    data = check_scorecard(data)
+    summary = _save_checked(db, data, result_id_of(data, result_ref), cache_dir or CACHE_DIR)
+    recalculate_player_stats(db, season=summary["season"])
+    return summary
+
+
+# --- Importing many scorecards from a browser HAR file ---------------------
+
+MAX_HAR_BYTES = 150_000_000
+_HAR_SCORECARD_URL = re.compile(rb'"url"\s*:\s*"https?://api\.resultsvault\.co\.uk/rv/\d+/matches/\d+')
+_HAR_CONTENT = re.compile(rb'"content"\s*:\s*\{')
+
+
+@dataclass
+class HarImport:
+    saved: list[dict] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    not_scorecards: int = 0
+
+
+def _har_bodies(raw: bytes):
+    """Yield the response bodies of scorecard requests in a HAR file.
+
+    HAR files hold every request the page made and can be large, so this scans
+    for scorecard requests instead of loading the whole file as JSON. Nothing
+    else in the file (headers, cookies, other responses) is kept.
+    """
+    starts = [m.start() for m in _HAR_SCORECARD_URL.finditer(raw)]
+    decoder = json.JSONDecoder()
+    for i, at in enumerate(starts):
+        stop = starts[i + 1] if i + 1 < len(starts) else len(raw)
+        content = _HAR_CONTENT.search(raw, at, stop)
+        if not content:
+            continue
+        chunk = raw[content.end() - 1:stop].decode("utf-8", errors="replace")
+        try:
+            obj, _ = decoder.raw_decode(chunk)
+        except json.JSONDecodeError:
+            continue
+        text = obj.get("text") if isinstance(obj, dict) else None
+        if not isinstance(text, str) or not text:
+            continue
+        if obj.get("encoding") == "base64":
+            try:
+                text = base64.b64decode(text).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                continue
+        yield text
+
+
+def import_har(db: Session, raw: bytes, cache_dir: Path | None = None) -> HarImport:
+    """Save every match scorecard found in a browser HAR export."""
+    if len(raw) > MAX_HAR_BYTES:
+        raise ScorecardError(f"That file is over {MAX_HAR_BYTES // 1_000_000} MB. "
+                             "Export fewer pages at a time.")
+    if not raw.lstrip().startswith(b"{") or b'"log"' not in raw[:2000]:
+        raise ScorecardError("That is not a HAR file. In the Network tab, use Export HAR "
+                             "(the download arrow) and upload the .har file it saves.")
+    result = HarImport()
+    seen: set[int] = set()
+    seasons: set[str] = set()
+    for text in _har_bodies(raw):
+        try:
+            data = check_scorecard(json.loads(text))
+        except (json.JSONDecodeError, ScorecardError):
+            result.not_scorecards += 1
+            continue
+        try:
+            result_id = result_id_of(data)
+            if result_id in seen:
+                continue
+            seen.add(result_id)
+            summary = _save_checked(db, data, result_id, cache_dir or CACHE_DIR)
+        except ScorecardError as e:
+            result.problems.append(f"{data.get('home_name', '?')} v {data.get('away_name', '?')}: {e}")
+            continue
+        result.saved.append(summary)
+        seasons.add(summary["season"])
+    for season in sorted(seasons):
+        recalculate_player_stats(db, season=season)
+    return result
 
 
 @dataclass
