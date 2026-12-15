@@ -34,6 +34,7 @@ Base = declarative_base()
 _ADDED_COLUMNS = {
     "fantasy_team_players": {"is_captain": "BOOLEAN NOT NULL DEFAULT 0"},
     "fantasy_teams": {"user_id": "INTEGER REFERENCES users(id)"},
+    "matches": {"is_pairs": "BOOLEAN"},
 }
 
 
@@ -57,6 +58,10 @@ def init_db(bind=engine):
         conn.execute(text(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_players_external_id_unique ON players (external_id)"
         ))
+
+    # Work out which older matches were pairs cricket, from their scorecards.
+    from app.scoring import backfill_pairs
+    backfill_pairs(bind)
 
 
 def get_db():

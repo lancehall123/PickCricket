@@ -456,3 +456,7 @@ def test_admin_har_upload_lists_results_without_data(client, db, tmp_path, monke
                       files={"har": ("r.har", raw, "application/json")})
     assert "1 scorecard was in the file without its data (results 7700001)" in res.text
     assert "Disable cache" in res.text
+
+
+def test_rules_page_explains_pairs(client):
+    assert "Pairs (softball) matches" in client.get("/rules").text

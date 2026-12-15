@@ -247,3 +247,63 @@ def test_player_leaderboard_matches_stored_totals(db):
     for entry in board:
         stored = db.query(Player).filter_by(name=entry["player"]).one().total_points
         assert entry["points"] == stored == sum(m["points"] for m in entry["matches"])
+
+
+# --- Pairs (softball) cricket ---
+
+from app.scoring import looks_like_pairs, score_performance, backfill_pairs  # noqa: E402
+
+
+def test_pairs_batting_is_runs_and_boundaries_only():
+    # Retired after their overs on 0 from 12 balls: no duck, no slow strike-rate penalty.
+    assert score_performance(perf(batting_runs=0, batting_balls=12, dismissal_text="rtn"), pairs=True).points == 0
+    # Negative runs (lost for being out) count against the batter.
+    assert score_performance(perf(batting_runs=-7, batting_balls=11, dismissal_text="rtn"), pairs=True).points == -7
+    # Last pair not out: no not-out bonus; fast scoring: no strike-rate bonus.
+    s = score_performance(perf(batting_runs=20, batting_balls=12, batting_fours=3, dismissal_text="no"), pairs=True)
+    assert s.points == 20 + 3 * 2
+
+
+def test_pairs_bowling_and_fielding_score_as_normal():
+    p = perf(bowling_overs=3, bowling_runs=10, bowling_wickets=2, bowling_dotballs=9, fielding_catches=1)
+    assert score_performance(p, pairs=True).points == score_performance(p, pairs=False).points
+
+
+def test_retired_in_a_normal_match_is_not_out():
+    s = score_performance(perf(batting_runs=0, batting_balls=6, dismissal_text="rtn"), pairs=False)
+    assert all("duck" not in d for d in s.details)
+
+
+def test_pairs_is_taken_from_the_match():
+    m = Match(id=1, result_id=1, match_date=date(2026, 5, 1), is_pairs=True)
+    p = perf(batting_runs=0, batting_balls=12, dismissal_text="rtn")
+    p.match = m
+    assert score_performance(p).points == 0
+
+
+@pytest.mark.parametrize("batting,expected", [
+    ([("rtn", 3)] * 14 + [("no", 5)] * 4, True),                 # typical pairs innings
+    ([("no", 4), ("no", -3)] + [("dnb", None)] * 9, True),       # negative runs
+    ([("no", 40)] * 20, True),                                   # many batters, nobody out
+    ([("b Smith", 10), ("rtn", 3)] * 6, False),                  # real dismissals
+    ([("no", 60), ("no", 45)] + [("dnb", None)] * 9, False),      # normal match, no wickets
+    ([], False),
+])
+def test_looks_like_pairs(batting, expected):
+    assert looks_like_pairs(batting) is expected
+
+
+def test_backfill_marks_only_unknown_matches(db):
+    db.add_all([Match(id=1, result_id=1, match_date=date(2025, 5, 1)),
+                Match(id=2, result_id=2, match_date=date(2025, 5, 1)),
+                Match(id=3, result_id=3, match_date=date(2025, 5, 1), is_pairs=False)])
+    db.add(Player(id=1, name="A", external_id=11))
+    db.flush()
+    for i in range(8):
+        db.add(PlayerPerformance(match_id=1, player_id=11 if i == 0 else None, dismissal_text="rtn", batting_runs=2))
+        db.add(PlayerPerformance(match_id=3, player_id=None, dismissal_text="rtn", batting_runs=2))
+    db.add(PlayerPerformance(match_id=2, player_id=None, dismissal_text="c X b Y", batting_runs=20))
+    db.commit()
+    assert backfill_pairs(db.get_bind()) == 2
+    db.expire_all()
+    assert [db.get(Match, i).is_pairs for i in (1, 2, 3)] == [True, False, False]

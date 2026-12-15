@@ -377,3 +377,11 @@ def test_har_page_address_supplies_a_missing_result_number(db, match_json, tmp_p
     raw = _chrome_har([("page_1", 7668878)], [_tagged("page_1", SC_URL.format(1), json.dumps(match_json))])
     r = loader.import_har(db, raw, cache_dir=tmp_path)
     assert [m["result_id"] for m in r.saved] == [7668878] and r.problems == []
+
+
+@pytest.mark.parametrize("fmt,expected", [(4, True), (2, False)])
+def test_saving_records_pairs_from_the_match_format(db, match_json, tmp_path, fmt, expected):
+    data = _numbered(match_json)
+    data["match_format_id"] = fmt
+    loader.import_pasted_scorecard(db, json.dumps(data), "", cache_dir=tmp_path)
+    assert db.get(Match, 1).is_pairs is expected

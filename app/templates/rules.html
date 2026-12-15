@@ -10,7 +10,7 @@
 
 <nav class="jump" aria-label="On this page">
   <a href="#game">The game</a><a href="#gameweeks">Gameweeks</a><a href="#batting">Batting</a><a href="#bowling">Bowling</a>
-  <a href="#fielding">Fielding</a><a href="#example">Example</a><a href="#prices">Prices</a>
+  <a href="#fielding">Fielding</a><a href="#pairs">Pairs</a><a href="#example">Example</a><a href="#prices">Prices</a>
 </nav>
 
 <section id="game" class="card rules-card">
@@ -104,6 +104,16 @@
     </section>
   </div>
 </div>
+
+<section id="pairs" class="card rules-card">
+  <h2 class="first">Pairs (softball) matches</h2>
+  <p>Women's softball and some junior matches are played as <b>pairs cricket</b>: each pair bats a set number of overs, and getting out costs runs instead of ending the innings. Players are in the same pool whichever format they play, and each match is scored by its own format.</p>
+  <ul class="rule-list">
+    <li><span><b>Batting:</b> each run {{ pts(s.RUN) }} as recorded, plus the four and six bonuses. Runs lost for being out come off, so a batter can score negative points.</span></li>
+    <li><span>No ducks, not-out bonus, strike-rate points or 50/100 bonuses, because everyone bats the same number of overs.</span></li>
+    <li><span><b>Bowling and fielding</b> score exactly as in normal matches.</span></li>
+  </ul>
+</section>
 
 <section id="example" class="card rules-card example">
   <h2 class="first">Worked example</h2>

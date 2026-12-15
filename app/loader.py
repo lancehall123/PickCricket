@@ -38,7 +38,8 @@ from urllib3.util.retry import Retry
 
 from app.database import SessionLocal, init_db
 from app.models import Match, Player, PlayerPerformance
-from app.scoring import balls_to_overs, overs_to_balls, recalculate_player_stats
+from app.scoring import (PAIRS_FORMAT_ID, balls_to_overs, looks_like_pairs, overs_to_balls,
+                         recalculate_player_stats)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.environ.get("SCORECARD_DIR", REPO_ROOT / "data" / "scorecards"))
@@ -207,6 +208,12 @@ def save_scorecard(db: Session, match_json: dict, result_id: int) -> str | None:
     match.venue = match_json.get("venue_name", "")
     match.grade = match_json.get("grade_name", "")
     match.season = str(match_json.get("season_name", "") or "")
+    fmt = match_json.get("match_format_id")
+    if isinstance(fmt, int):
+        match.is_pairs = fmt == PAIRS_FORMAT_ID
+    else:
+        match.is_pairs = looks_like_pairs([(v.get("dismissal_text"), v.get("batting_runs"))
+                                           for v in parse_performances(match_json).values()])
 
     for team in match_json.get("MatchTeams", []):
         team_name = team.get("team_name")

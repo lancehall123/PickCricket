@@ -413,3 +413,4 @@ footer a { color: var(--pitch-600); }
 .file-pick input[type=file] { font: inherit; font-weight: 400; padding: .55rem; border: 1.5px dashed #d8d2c0; border-radius: 10px; background: #fff; width: 100%; }
 details.paste-one { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1rem; }
 details.paste-one summary { cursor: pointer; font-weight: 700; color: var(--pitch-700); margin-bottom: .75rem; }
+#pairs { margin-top: 1rem; }

@@ -34,6 +34,9 @@ class Match(Base):
     venue = Column(String, nullable=True)
     grade = Column(String, nullable=True)
     season = Column(String, nullable=True)
+    # Pairs cricket (softball, e.g. women's and some junior matches): batters bat a
+    # fixed number of overs and lose runs each time they are out. Scored differently.
+    is_pairs = Column(Boolean, nullable=True)
 
     performances = relationship("PlayerPerformance", back_populates="match")
 

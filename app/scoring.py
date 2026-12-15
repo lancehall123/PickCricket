@@ -63,7 +63,10 @@ NEW_PLAYER_COST = 7.5
 DEFAULT_COST = NEW_PLAYER_COST  # used wherever a player has no price yet
 
 # Dismissal texts on the scorecard that mean the batter batted and was not out.
-NOT_OUT_DISMISSALS = ("no", "not out", "rtno")
+# "rtn"/"rtno" are retired not out.
+NOT_OUT_DISMISSALS = ("no", "not out", "rtn", "rtno")
+# The results site's match format for pairs cricket.
+PAIRS_FORMAT_ID = 4
 DID_NOT_BAT = ("dnb", "")
 
 
@@ -106,13 +109,59 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
 
 
-def score_performance(p: PlayerPerformance) -> Score:
-    """Score one player's batting, bowling and fielding in one match."""
+def looks_like_pairs(batting: list[tuple[str | None, int | None]]) -> bool:
+    """Guess from (dismissal text, runs) pairs whether a match was pairs cricket.
+
+    In pairs cricket nobody is dismissed in the usual way: every batter retires
+    when their overs are up ("rtn") or is not out, and being out costs runs, so
+    scores can be negative. Normal matches have real dismissals, or at most a
+    few not-out batters when no wickets fall.
+    """
+    batted = [(_dismissal_kind(d), (d or "").strip().lower(), r or 0) for d, r in batting]
+    batted = [b for b in batted if b[0] != "dnb"]
+    if not batted or any(kind == "out" for kind, _, _ in batted):
+        return False
+    retired = sum(1 for _, text, _ in batted if text.startswith("rtn"))
+    return retired >= 6 or any(runs < 0 for _, _, runs in batted) or len(batted) >= 12
+
+
+def backfill_pairs(bind) -> int:
+    """Set Match.is_pairs where it is unknown, from the stored performances."""
+    from sqlalchemy.orm import Session as _Session
+    with _Session(bind=bind) as db:
+        unknown = db.query(Match).filter(Match.is_pairs.is_(None)).all()
+        for match in unknown:
+            match.is_pairs = looks_like_pairs([(p.dismissal_text, p.batting_runs) for p in match.performances])
+        db.commit()
+        return len(unknown)
+
+
+def score_performance(p: PlayerPerformance, pairs: bool | None = None) -> Score:
+    """Score one player's batting, bowling and fielding in one match.
+
+    `pairs` defaults to whether the performance's match was pairs cricket.
+    """
     s = Score()
+    if pairs is None:
+        pairs = bool(p.match and p.match.is_pairs)
 
     # --- Batting ---
     kind = _dismissal_kind(p.dismissal_text)
-    if kind != "dnb":
+    if pairs and kind != "dnb":
+        # Pairs cricket: runs as recorded (already less the runs lost for each
+        # time out, so they can be negative) plus boundary bonuses. Everyone
+        # bats a fixed number of overs, so ducks, not-outs, strike rate and
+        # milestones don't apply.
+        runs = p.batting_runs or 0
+        fours = p.batting_fours or 0
+        sixes = p.batting_sixes or 0
+        if runs:
+            s.add(runs * RUN, f"{runs} runs (pairs)")
+        if fours:
+            s.add(fours * FOUR_BONUS, f"{_plural(fours, 'four')} (+{FOUR_BONUS} each)")
+        if sixes:
+            s.add(sixes * SIX_BONUS, f"{_plural(sixes, 'six', 'sixes')} (+{SIX_BONUS} each)")
+    elif kind != "dnb":
         runs = p.batting_runs or 0
         balls = p.batting_balls or 0
         fours = p.batting_fours or 0
