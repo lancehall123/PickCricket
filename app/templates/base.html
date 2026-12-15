@@ -19,6 +19,7 @@
       <nav class="top-nav" aria-label="Main">
         <a class="hide-mobile" href="/league" {% if path == "/league" %}aria-current="page"{% endif %}>League</a>
         <a class="hide-mobile" href="/players" {% if path == "/players" %}aria-current="page"{% endif %}>Players</a>
+        <a class="hide-mobile" href="/rules" {% if path == "/rules" %}aria-current="page"{% endif %}>Scoring</a>
         {% if user %}
           <a class="hide-mobile" href="/my-team" {% if path == "/my-team" %}aria-current="page"{% endif %}>My team</a>
           {% if user.is_admin %}<a href="/admin" {% if path == "/admin" %}aria-current="page"{% endif %}>Admin</a>{% endif %}
@@ -40,7 +41,7 @@
     {% if flash and not flash.where %}<div class="flash {{ flash.kind }}" role="status">{{ flash.message }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
-  <footer>Fantasy cricket for Isle of Man club cricket · Deadlines are in Isle of Man time</footer>
+  <footer>Fantasy cricket for Isle of Man club cricket · <a href="/rules">How scoring works</a> · Deadlines are in Isle of Man time</footer>
 
   <nav class="tab-bar" aria-label="Sections">
     <a href="/" {% if path == "/" %}aria-current="page"{% endif %}>

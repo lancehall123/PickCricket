@@ -8,12 +8,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
-from app import auth, game, loader
+from app import auth, game, loader, scoring
 from app.auth import current_user
 from app.clock import get_now
 from app.database import get_db
 from app.names import initials, short_team
-from app.models import FantasyTeam, Player, User
+from app.models import FantasyTeam, Player, PlayerPerformance, User
 from app.routers.api import current_picks, player_json, team_history
 from app.scoring import latest_season, recalculate_player_stats, set_prices
 
@@ -121,6 +121,19 @@ def players_page(request: Request, db: Session = Depends(get_db),
     players = db.query(Player).order_by(Player.total_points.desc(), Player.name).all()
     return render(request, "players.html", user, players=[player_json(p) for p in players],
                   season=latest_season(db))
+
+
+@router.get("/rules", response_class=HTMLResponse)
+def rules_page(request: Request, user: User | None = Depends(current_user)):
+    """How the game works and how points are scored, built from the live rules."""
+    example = PlayerPerformance(
+        batting_runs=54, batting_balls=38, batting_fours=6, batting_sixes=1,
+        dismissal_text="c Fielder b Bowler",
+        bowling_overs=4, bowling_runs=22, bowling_wickets=3, bowling_dotballs=11,
+        fielding_catches=1,
+    )
+    return render(request, "rules.html", user, s=scoring, game=game,
+                  example=scoring.score_performance(example))
 
 
 # --- My team ----------------------------------------------------------------

@@ -385,3 +385,15 @@ def test_scorecard_message_shows_beside_the_form(client, db, tmp_path, monkeypat
     message_at = html.index("Saved Home CC v Away CC")
     assert message_at > form_at          # inside the form, where the page scrolls to
     assert html.count("Saved Home CC v Away CC") == 1
+
+
+def test_rules_page_shows_the_live_scoring_values(client):
+    from app import scoring
+    html = client.get("/rules").text
+    assert "How scoring works" in html
+    assert f"+{scoring.WICKET}" in html and f"+{scoring.CATCH}" in html
+    example = scoring.score_performance(scoring.PlayerPerformance(
+        batting_runs=54, batting_balls=38, batting_fours=6, batting_sixes=1,
+        dismissal_text="c Fielder b Bowler", bowling_overs=4, bowling_runs=22,
+        bowling_wickets=3, bowling_dotballs=11, fielding_catches=1))
+    assert f"<b>{example.points}</b>" in html

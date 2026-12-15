@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}How scoring works{% endblock %}
+{% macro pts(n) %}<span class="pts-chip {% if n < 0 %}neg{% endif %}">{{ "+" if n > 0 else "" }}{{ n }}</span>{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div class="eyebrow">Rules</div>
+  <h1>How scoring works</h1>
+  <p class="lead">Your players earn points from what they do in real Isle of Man club matches. Here's exactly how.</p>
+</div>
+
+<nav class="jump" aria-label="On this page">
+  <a href="#game">The game</a><a href="#gameweeks">Gameweeks</a><a href="#batting">Batting</a><a href="#bowling">Bowling</a>
+  <a href="#fielding">Fielding</a><a href="#example">Example</a><a href="#prices">Prices</a>
+</nav>
+
+<section id="game" class="card rules-card">
+  <h2 class="first">The game</h2>
+  <ul class="rule-list">
+    <li><span>Pick <b>{{ game.TEAM_SIZE }} players</b> within a budget of <b>{{ game.BUDGET | int }}</b>.</span></li>
+    <li><span>Choose a <b>captain</b>: their points count <b>×{{ game.CAPTAIN_MULTIPLIER }}</b>.</span></li>
+  </ul>
+</section>
+
+<section id="gameweeks" class="card rules-card">
+  <h2 class="first">Gameweeks</h2>
+  <p>The season is split into weeks, called <b>gameweeks</b>. Each one runs <b>Monday to Sunday</b>, so it covers both the midweek and the weekend matches.</p>
+  <ol class="week-strip" aria-label="A typical gameweek">
+    <li class="lock"><b>🔒</b><span>Sunday midnight: team locks</span></li>
+    <li><b>Mon</b></li>
+    <li><b>Tue</b></li>
+    <li class="match"><b>Wed</b><span>matches</span></li>
+    <li><b>Thu</b></li>
+    <li><b>Fri</b></li>
+    <li class="match"><b>Sat</b><span>matches</span></li>
+    <li><b>Sun</b></li>
+  </ol>
+  <ul class="rule-list">
+    <li><span>Your team <b>locks at midnight on Sunday night</b> (Isle of Man time), as the gameweek starts. That locked XI scores for the whole week.</span></li>
+    <li><span>Every match your players play that week counts. Someone who plays on <b>Wednesday and Saturday scores for both</b>, and for any of their club’s sides.</span></li>
+    <li><span>You can change your team as often as you like. Changes made during a gameweek count from the <b>next</b> one, so you can’t swap players in after seeing Wednesday’s scores.</span></li>
+    <li><span>A gameweek’s points are added up once its matches are in. Your season total is the sum of all your gameweeks.</span></li>
+  </ul>
+</section>
+
+<div class="grid rules-grid">
+  <section id="batting" class="card rules-card">
+    <h2 class="first">Batting</h2>
+    <table class="rules">
+      <tbody>
+        <tr><td>Each run</td><td class="num">{{ pts(s.RUN) }}</td></tr>
+        <tr><td>Each four (bonus)</td><td class="num">{{ pts(s.FOUR_BONUS) }}</td></tr>
+        <tr><td>Each six (bonus)</td><td class="num">{{ pts(s.SIX_BONUS) }}</td></tr>
+        <tr><td>Half-century (50+)</td><td class="num">{{ pts(s.HALF_CENTURY_BONUS) }}</td></tr>
+        <tr><td>Century (100+) <span class="hint">instead of the 50 bonus</span></td><td class="num">{{ pts(s.CENTURY_BONUS) }}</td></tr>
+        <tr><td>Not out</td><td class="num">{{ pts(s.NOT_OUT_BONUS) }}</td></tr>
+      </tbody>
+    </table>
+    <h3>Strike rate <span class="hint">min. {{ s.STRIKE_RATE_MIN_BALLS }} balls faced</span></h3>
+    <table class="rules">
+      <tbody>
+        {% for minimum, p in s.STRIKE_RATE_BANDS %}<tr><td>{{ minimum }} or more</td><td class="num">{{ pts(p) }}</td></tr>{% endfor %}
+        <tr><td>Below {{ s.STRIKE_RATE_SLOW[0] }}</td><td class="num">{{ pts(s.STRIKE_RATE_SLOW[1]) }}</td></tr>
+      </tbody>
+    </table>
+    <h3>Ducks <span class="hint">out for 0</span></h3>
+    <table class="rules">
+      <tbody>
+        <tr><td>First ball</td><td class="num">{{ pts(s.DUCK_FIRST_BALL) }}</td></tr>
+        <tr><td>Within 2–3 balls</td><td class="num">{{ pts(s.DUCK_SHORT) }}</td></tr>
+        <tr><td>After 4 or more balls</td><td class="num">{{ pts(s.DUCK_LONG) }}</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <div>
+    <section id="bowling" class="card rules-card">
+      <h2 class="first">Bowling</h2>
+      <table class="rules">
+        <tbody>
+          <tr><td>Each wicket</td><td class="num">{{ pts(s.WICKET) }}</td></tr>
+          <tr><td>3-wicket haul (bonus)</td><td class="num">{{ pts(s.THREE_WICKET_BONUS) }}</td></tr>
+          <tr><td>5-wicket haul <span class="hint">instead of the 3-wicket bonus</span></td><td class="num">{{ pts(s.FIVE_WICKET_BONUS) }}</td></tr>
+          <tr><td>Each dot ball</td><td class="num">{{ pts(s.DOT_BALL) }}</td></tr>
+        </tbody>
+      </table>
+      <h3>Economy <span class="hint">runs per over, min. {{ (s.ECONOMY_MIN_BALLS / 6) | int }} overs</span></h3>
+      <table class="rules">
+        <tbody>
+          {% for maximum, p in s.ECONOMY_BANDS %}<tr><td>{{ "%.1f" | format(maximum) }} or less</td><td class="num">{{ pts(p) }}</td></tr>{% endfor %}
+          <tr><td>{{ "%.1f" | format(s.ECONOMY_EXPENSIVE[0]) }} or more</td><td class="num">{{ pts(s.ECONOMY_EXPENSIVE[1]) }}</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="fielding" class="card rules-card">
+      <h2 class="first">Fielding</h2>
+      <table class="rules">
+        <tbody>
+          <tr><td>Each catch <span class="hint">including wicketkeeper catches</span></td><td class="num">{{ pts(s.CATCH) }}</td></tr>
+          <tr><td>Each stumping</td><td class="num">{{ pts(s.STUMPING) }}</td></tr>
+          <tr><td>Each run-out</td><td class="num">{{ pts(s.RUN_OUT) }}</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</div>
+
+<section id="example" class="card rules-card example">
+  <h2 class="first">Worked example</h2>
+  <p class="muted">An all-rounder makes 54 off 38 balls (six fours, one six) before being caught, then bowls 4 overs taking 3 for 22 with 11 dot balls, and holds a catch.</p>
+  <ul class="breakdown">
+    {% for line in example.details %}<li>{{ line }}</li>{% endfor %}
+  </ul>
+  <div class="example-total">
+    <div><span class="eyebrow">Match total</span><b>{{ example.points }}</b></div>
+    <div class="cap"><span class="eyebrow">As your captain</span><b>{{ example.points * game.CAPTAIN_MULTIPLIER }}</b></div>
+  </div>
+</section>
+
+<section id="prices" class="card rules-card">
+  <h2 class="first">Player prices</h2>
+  <ul class="rule-list">
+    <li><span>Prices run from <b>{{ s.MIN_COST }}</b> to <b>{{ s.MAX_COST }}</b>, set before the season from each player's average points per match in a previous season.</span></li>
+    <li><span>Players with fewer than {{ s.MIN_MATCHES_FOR_PRICE }} matches that season, and anyone new, cost <b>{{ s.NEW_PLAYER_COST }}</b>.</span></li>
+    <li><span>Prices stay fixed during the season.</span></li>
+  </ul>
+</section>
+
+<p class="center-text"><a class="button gold" href="/my-team">Pick your XI</a></p>
+{% endblock %}

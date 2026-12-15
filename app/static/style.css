@@ -363,3 +363,45 @@ label.check input { width: 18px; height: 18px; accent-color: var(--pitch-600); }
 @media (max-width: 720px) { .team-cell small.only-sm { display: block; } }
 #players-table td:first-child { min-width: 9rem; }
 @media (min-width: 721px) { table.league .team-cell { min-width: 13rem; } }
+
+/* ---------- Rules page ---------- */
+.jump { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.jump a { background: var(--paper); border: 1.5px solid var(--line); border-radius: 999px; padding: .3rem .85rem; font-size: .85rem; color: var(--pitch-700); }
+.jump a:hover { border-color: var(--pitch-600); text-decoration: none; }
+.rules-card { scroll-margin-top: 80px; }
+.rules-grid { margin: 1rem 0; align-items: start; }
+.rules-grid > div > .card + .card { margin-top: 1rem; }
+.rules-card h3 { margin-top: 1.1rem; font-size: .95rem; text-transform: uppercase; letter-spacing: .06em; color: var(--pitch-700); }
+.rules-card h3 .hint { text-transform: none; letter-spacing: 0; margin-left: .3rem; }
+table.rules td { padding: .45rem 0; white-space: normal; }
+table.rules tbody tr:hover td { background: none; }
+table.rules .hint { display: block; }
+.pts-chip { display: inline-block; min-width: 3.2em; text-align: center; padding: .15rem .5rem; border-radius: 8px; font: 700 .95rem var(--display); background: var(--pitch-100); color: var(--pitch-700); font-variant-numeric: tabular-nums; }
+.pts-chip.neg { background: var(--red-soft); color: var(--red); }
+.rule-list { margin: 0; padding-left: 1.2rem; display: grid; gap: .45rem; }
+.example { margin: 1rem 0; }
+.breakdown { list-style: none; padding: 0; margin: 0 0 1rem; display: flex; flex-wrap: wrap; gap: .4rem; }
+.breakdown li { background: #f3efe3; border-radius: 999px; padding: .25rem .75rem; font-size: .88rem; }
+.example-total { display: flex; gap: 1rem; flex-wrap: wrap; }
+.example-total > div { background: var(--pitch-800); color: #fff; border-radius: var(--radius); padding: .8rem 1.2rem; display: grid; min-width: 150px; }
+.example-total .eyebrow { color: rgba(255,255,255,.7); }
+.example-total b { font: 700 2.4rem/1.1 var(--display); }
+.example-total .cap { background: var(--gold); color: var(--pitch-900); }
+.example-total .cap .eyebrow { color: rgba(15,61,46,.75); }
+.center-text { text-align: center; margin-top: 1.5rem; }
+.sheet .note a { color: var(--gold); }
+footer a { color: var(--pitch-600); }
+#game { margin-bottom: 1rem; }
+.week-strip { list-style: none; padding: 0; margin: .5rem 0 1.1rem; display: grid; grid-template-columns: 1.6fr repeat(7, 1fr); gap: .35rem; }
+.week-strip li { background: #f3efe3; border-radius: 10px; padding: .55rem .25rem; text-align: center; display: grid; align-content: center; gap: .1rem; min-height: 64px; }
+.week-strip b { font: 700 .95rem var(--display); }
+.week-strip span { font-size: .7rem; color: var(--muted); line-height: 1.2; }
+.week-strip .match { background: var(--pitch-700); color: #fff; }
+.week-strip .match span { color: var(--gold); font-weight: 600; }
+.week-strip .lock { background: var(--gold-soft); border: 1.5px dashed var(--gold); }
+@media (max-width: 560px) {
+  .week-strip { grid-template-columns: repeat(7, 1fr); }
+  .week-strip .lock { grid-column: 1 / -1; min-height: 0; grid-auto-flow: column; justify-content: center; gap: .4rem; }
+  .week-strip li { padding: .45rem .1rem; min-height: 54px; }
+  .week-strip .match span { font-size: .6rem; }
+}
