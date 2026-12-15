@@ -346,36 +346,58 @@ class HarImport:
     saved: list[dict] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     not_scorecards: int = 0
+    # Scorecard requests the browser recorded without their data, by result number where known.
+    missing: list[int | None] = field(default_factory=list)
+
+
+_HAR_PAGE = [
+    re.compile(rb'"id"\s*:\s*"([^"]{1,40})"\s*,\s*"title"\s*:\s*"[^"]*?/results/(\d+)'),
+    re.compile(rb'"title"\s*:\s*"[^"]*?/results/(\d+)[^"]*"\s*,\s*"id"\s*:\s*"([^"]{1,40})"'),
+]
+_HAR_PAGEREF = re.compile(rb'"pageref"\s*:\s*"([^"]{1,40})"')
+
+
+def _har_pages(raw: bytes) -> dict[bytes, int]:
+    """Map the HAR's page ids to the result number in each page's address."""
+    head = raw[:raw.find(b'"entries"') if b'"entries"' in raw else 5_000_000]
+    pages = {m.group(1): int(m.group(2)) for m in _HAR_PAGE[0].finditer(head)}
+    pages.update({m.group(2): int(m.group(1)) for m in _HAR_PAGE[1].finditer(head)})
+    return pages
 
 
 def _har_bodies(raw: bytes):
-    """Yield the response bodies of scorecard requests in a HAR file.
+    """Yield (response body or None, result number if known) for each scorecard request in a HAR file.
 
     HAR files hold every request the page made and can be large, so this scans
     for scorecard requests instead of loading the whole file as JSON. Nothing
     else in the file (headers, cookies, other responses) is kept.
     """
+    pages = _har_pages(raw)
     starts = [m.start() for m in _HAR_SCORECARD_URL.finditer(raw)]
     decoder = json.JSONDecoder()
+    previous_end = 0
     for i, at in enumerate(starts):
         stop = starts[i + 1] if i + 1 < len(starts) else len(raw)
+        refs = list(_HAR_PAGEREF.finditer(raw, max(previous_end, at - 4000), at))
+        result_hint = pages.get(refs[-1].group(1)) if refs else None
+        previous_end = at
+        text = None
         content = _HAR_CONTENT.search(raw, at, stop)
-        if not content:
-            continue
-        chunk = raw[content.end() - 1:stop].decode("utf-8", errors="replace")
-        try:
-            obj, _ = decoder.raw_decode(chunk)
-        except json.JSONDecodeError:
-            continue
-        text = obj.get("text") if isinstance(obj, dict) else None
-        if not isinstance(text, str) or not text:
-            continue
-        if obj.get("encoding") == "base64":
+        if content:
+            chunk = raw[content.end() - 1:stop].decode("utf-8", errors="replace")
             try:
-                text = base64.b64decode(text).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
-                continue
-        yield text
+                obj, _ = decoder.raw_decode(chunk)
+            except json.JSONDecodeError:
+                obj = None
+            body = obj.get("text") if isinstance(obj, dict) else None
+            if isinstance(body, str) and body:
+                if obj.get("encoding") == "base64":
+                    try:
+                        body = base64.b64decode(body).decode("utf-8")
+                    except (ValueError, UnicodeDecodeError):
+                        body = None
+                text = body or None
+        yield text, result_hint
 
 
 def import_har(db: Session, raw: bytes, cache_dir: Path | None = None) -> HarImport:
@@ -389,14 +411,22 @@ def import_har(db: Session, raw: bytes, cache_dir: Path | None = None) -> HarImp
     result = HarImport()
     seen: set[int] = set()
     seasons: set[str] = set()
-    for text in _har_bodies(raw):
+    found: set[int] = set()
+    missing: list[int | None] = []
+    for text, hint in _har_bodies(raw):
+        if text is None:
+            missing.append(hint)
+            continue
         try:
             data = check_scorecard(json.loads(text))
         except (json.JSONDecodeError, ScorecardError):
             result.not_scorecards += 1
             continue
+        if hint and not data.get("external_match_id"):
+            data["external_match_id"] = hint
         try:
             result_id = result_id_of(data)
+            found.add(result_id)
             if result_id in seen:
                 continue
             seen.add(result_id)
@@ -406,6 +436,15 @@ def import_har(db: Session, raw: bytes, cache_dir: Path | None = None) -> HarImp
             continue
         result.saved.append(summary)
         seasons.add(summary["season"])
+    # A page visited twice may have data the first time and none the second: only
+    # report results that never came with their data.
+    seen_missing: set[int] = set()
+    for hint in missing:
+        if hint is None:
+            result.missing.append(None)
+        elif hint not in found and hint not in seen_missing:
+            seen_missing.add(hint)
+            result.missing.append(hint)
     for season in sorted(seasons):
         recalculate_player_stats(db, season=season)
     return result

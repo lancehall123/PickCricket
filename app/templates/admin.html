@@ -17,10 +17,10 @@
 
   <h3>Many at once <span class="pill cost">quickest</span></h3>
   <ol class="muted steps-list">
-    <li>In Chrome or Edge, open the club's <strong>results</strong> page. Press <strong>F12</strong>, open the <strong>Network</strong> tab and tick <strong>Preserve log</strong>.</li>
+    <li>In Chrome or Edge, open the club's <strong>results</strong> page. Press <strong>F12</strong>, open the <strong>Network</strong> tab and tick both <strong>Preserve log</strong> and <strong>Disable cache</strong>.</li>
     <li>Click into each result you want to add and wait for its scorecard to appear, then go back and open the next. As many as you like.</li>
     <li>In the Network tab, click <strong>Export HAR</strong> (the download-arrow button) and save the file. <em>Sanitized</em> is fine.</li>
-    <li>Upload that file here. Only the scorecards are read from it; the file itself is not kept.</li>
+    <li>Upload that file here. Only the scorecards are read from it; the file itself is not kept. If some come back without their data, you'll be told which results to open again.</li>
   </ol>
   <form class="upload-row" method="post" action="/admin/har" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ csrf }}" />

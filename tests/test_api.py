@@ -441,3 +441,18 @@ def test_admin_paste_without_link(client, db, tmp_path, monkeypatch):
     res = client.post("/admin/scorecard", data={"result": "", "scorecard": json.dumps(data),
                                                 "csrf": csrf_of(client, "/admin")})
     assert "Saved Home CC v Away CC" in res.text
+
+
+def test_admin_har_upload_lists_results_without_data(client, db, tmp_path, monkeypatch):
+    import json
+    from app import loader
+    monkeypatch.setattr(loader, "CACHE_DIR", tmp_path)
+    url = "https://api.resultsvault.co.uk/rv/130000/matches/9/?apiid=1003"
+    raw = json.dumps({"log": {
+        "pages": [{"id": "page_1", "title": "https://crosbyiom.play-cricket.com/website/results/7700001"}],
+        "entries": [{"pageref": "page_1", "request": {"url": url}, "response": {"content": {"size": 0}}}]}}).encode()
+    _make_admin(db, client)
+    res = client.post("/admin/har", data={"csrf": csrf_of(client, "/admin")},
+                      files={"har": ("r.har", raw, "application/json")})
+    assert "1 scorecard was in the file without its data (results 7700001)" in res.text
+    assert "Disable cache" in res.text

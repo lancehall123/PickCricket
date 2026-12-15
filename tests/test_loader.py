@@ -340,3 +340,40 @@ def test_non_har_file_is_refused(db, tmp_path, raw):
 def test_har_with_no_scorecards_saves_nothing(db, tmp_path):
     r = loader.import_har(db, _har(_entry("https://example.com/", "hi")), cache_dir=tmp_path)
     assert (r.saved, r.problems, r.not_scorecards) == ([], [], 0)
+
+
+def _chrome_har(pages, entries):
+    """A HAR laid out like Chrome's: pages first, entries tagged with a pageref."""
+    return json.dumps({"log": {"version": "1.2", "creator": {"name": "WebInspector"},
+                               "pages": [{"startedDateTime": "2026-05-23T10:00:00Z", "id": pid,
+                                          "title": f"https://crosbyiom.play-cricket.com/website/results/{rid}",
+                                          "pageTimings": {}} for pid, rid in pages],
+                               "entries": entries}}, indent=2).encode()
+
+
+def _tagged(pageref, url, body=None):
+    content = {"size": 0, "mimeType": "application/json"}
+    if body is not None:
+        content["text"] = body
+    return {"_initiator": {"type": "script", "stack": {"callFrames": [{"url": "x.js"}] * 30}},
+            "pageref": pageref, "request": {"method": "GET", "url": url},
+            "response": {"status": 200, "content": content}}
+
+
+def test_har_reports_results_that_came_without_data(db, match_json, tmp_path):
+    a = _numbered(match_json, 7668878, 1)
+    raw = _chrome_har(
+        [("page_1", 7668878), ("page_2", 7668880), ("page_3", 7668881), ("page_4", 7668878)],
+        [_tagged("page_1", SC_URL.format(1), json.dumps(a)),
+         _tagged("page_2", SC_URL.format(2)),                 # no data kept
+         _tagged("page_3", SC_URL.format(3)),                 # no data kept
+         _tagged("page_4", SC_URL.format(1))])                # revisit without data: already saved
+    r = loader.import_har(db, raw, cache_dir=tmp_path)
+    assert [m["result_id"] for m in r.saved] == [7668878]
+    assert r.missing == [7668880, 7668881]
+
+
+def test_har_page_address_supplies_a_missing_result_number(db, match_json, tmp_path):
+    raw = _chrome_har([("page_1", 7668878)], [_tagged("page_1", SC_URL.format(1), json.dumps(match_json))])
+    r = loader.import_har(db, raw, cache_dir=tmp_path)
+    assert [m["result_id"] for m in r.saved] == [7668878] and r.problems == []

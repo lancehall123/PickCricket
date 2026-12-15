@@ -337,18 +337,30 @@ def admin_har(request: Request, har: UploadFile = File(...), csrf: str = Form(""
         return redirect("/admin#scorecard")
     finally:
         del raw
-    if not r.saved and not r.problems:
+    if not r.saved and not r.problems and not r.missing:
         flash(request, "No match scorecards were found in that file. With the Network tab open and "
                        "Preserve log ticked, open each result page and wait for its scorecard to load "
                        "before exporting.", "error", where="scorecard")
         return redirect("/admin#scorecard")
     new = sum(1 for m in r.saved if not m["updated"])
     parts = [f"Saved {len(r.saved)} match{'es' if len(r.saved) != 1 else ''} "
-             f"({new} new, {len(r.saved) - new} updated). Points updated."]
+             f"({new} new, {len(r.saved) - new} updated)."
+             + (" Points updated." if r.saved else "")]
+    if r.missing:
+        known = [str(n) for n in r.missing if n]
+        unknown = len(r.missing) - len(known)
+        which = ", ".join(known[:15]) + (" …" if len(known) > 15 else "")
+        parts.append(f"{len(r.missing)} scorecard{'s were' if len(r.missing) != 1 else ' was'} in the file "
+                     "without its data"
+                     + (f" (results {which}" + (f", plus {unknown} unknown" if unknown else "") + ")"
+                        if known else "")
+                     + ". Your browser didn't keep it. Tick Disable cache in the Network tab, open "
+                       "those results again and upload a new file.")
     if r.problems:
         parts.append(f"{len(r.problems)} could not be saved: " + "; ".join(r.problems[:3])
                      + (" …" if len(r.problems) > 3 else ""))
-    flash(request, " ".join(parts), "error" if r.problems and not r.saved else "ok", where="scorecard")
+    flash(request, " ".join(parts), "ok" if r.saved and not (r.missing or r.problems) else "error",
+          where="scorecard")
     return redirect("/admin#scorecard")
 
 
