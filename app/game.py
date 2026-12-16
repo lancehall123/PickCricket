@@ -14,7 +14,7 @@ after a deadline without first being locked.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -31,10 +31,14 @@ from app.models import (
     PlayerPerformance,
     User,
 )
+from app.names import split_team
 from app.scoring import DEFAULT_COST, score_performance
 
 TEAM_SIZE = 11
 BUDGET = 100.0
+MAX_PER_CLUB = 4
+MIN_WOMENS = 1   # players who play women's cricket
+MIN_JUNIORS = 1  # players who play junior cricket
 CAPTAIN_MULTIPLIER = 2
 LOCAL_TZ = ZoneInfo("Europe/Isle_of_Man")
 
@@ -123,7 +127,28 @@ def validate_selection(db: Session, player_ids: list[int], captain_id: int | Non
     total = sum(p.cost if p.cost is not None else DEFAULT_COST for p in players)
     if total > BUDGET + 1e-9:
         raise SelectionError(f"Team costs {total:.1f}, over the budget of {BUDGET:.0f}.")
+
+    clubs = Counter(club_of(p) for p in players)
+    for club, n in clubs.most_common():
+        if club and n > MAX_PER_CLUB:
+            raise SelectionError(f"You have {n} players from {club}. The most from one club is {MAX_PER_CLUB}.")
+
+    womens = {p.id for p in players if p.is_womens}
+    juniors = {p.id for p in players if p.is_junior}
+    if len(womens) < MIN_WOMENS:
+        raise SelectionError(f"Pick at least {MIN_WOMENS} player{'s' if MIN_WOMENS > 1 else ''} "
+                             "who plays women's cricket.")
+    if len(juniors) < MIN_JUNIORS:
+        raise SelectionError(f"Pick at least {MIN_JUNIORS} player{'s' if MIN_JUNIORS > 1 else ''} "
+                             "who plays junior cricket.")
+    if len(womens | juniors) < MIN_WOMENS + MIN_JUNIORS:
+        raise SelectionError("One player can't count as both your women's and your junior pick: "
+                             "add another women's or junior player.")
     return players
+
+
+def club_of(player: Player) -> str:
+    return split_team(player.team)[0]
 
 
 def lock_past_gameweeks(db: Session, team: FantasyTeam, now: datetime) -> None:

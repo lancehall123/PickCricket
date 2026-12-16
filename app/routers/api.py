@@ -56,6 +56,8 @@ def player_json(p: Player) -> dict:
         "side": split_team(p.team)[1],
         "cost": p.cost if p.cost is not None else DEFAULT_COST,
         "total_points": p.total_points or 0,
+        "womens": bool(p.is_womens),
+        "junior": bool(p.is_junior),
     }
 
 

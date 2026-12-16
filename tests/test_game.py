@@ -185,7 +185,7 @@ def test_standings_rank_and_ties(db, season):
     gw1 = season[0]
     new_team(db, "Bats", XI, 1, T0)
     new_team(db, "Avocets", XI, 1, T0)
-    new_team(db, "Crows", [12] + XI[1:], 12, T0)
+    new_team(db, "Crows", [12] + [p for p in XI if p != 3], 12, T0)
     add_runs(db, 12, 30, date(2025, 4, 29), match_id=1)
 
     table = game.standings(db, gw1.deadline)
@@ -198,3 +198,52 @@ def test_no_gameweeks_means_no_points(db):
     make_players(db)
     new_team(db, "Ducks", XI, 1, T0)
     assert game.standings(db, T0)[0]["points"] == 0
+
+
+# --- Team rules: club limit, women's and junior players ---
+
+def _club(db, ids, club):
+    for pid in ids:
+        db.get(Player, pid).team = f"{club} CC, Isle of Man 1st XI"
+    db.commit()
+
+
+def test_at_most_four_from_one_club(db, season):
+    _club(db, [3, 4, 5, 6], "Peel")
+    game.validate_selection(db, XI, 1)          # four is fine
+    _club(db, [7], "Peel")
+    with pytest.raises(game.SelectionError, match="5 players from Peel CC"):
+        game.validate_selection(db, XI, 1)
+
+
+def test_club_counts_across_its_teams(db, season):
+    _club(db, [3, 4, 5, 6], "Peel")
+    db.get(Player, 7).team = "Peel CC, Isle of Man Womens 1st XI"
+    db.commit()
+    with pytest.raises(game.SelectionError, match="Peel CC"):
+        game.validate_selection(db, XI, 1)
+
+
+def test_needs_a_womens_player(db, season):
+    db.get(Player, 1).is_womens = False
+    db.commit()
+    with pytest.raises(game.SelectionError, match="women's cricket"):
+        game.validate_selection(db, XI, 1)
+
+
+def test_needs_a_junior_player(db, season):
+    db.get(Player, 2).is_junior = False
+    db.commit()
+    with pytest.raises(game.SelectionError, match="junior cricket"):
+        game.validate_selection(db, XI, 1)
+
+
+def test_one_player_cannot_fill_both_places(db, season):
+    p1, p2 = db.get(Player, 1), db.get(Player, 2)
+    p1.is_junior, p2.is_junior = True, False      # player 1 is a junior who plays women's cricket
+    db.commit()
+    with pytest.raises(game.SelectionError, match="can't count as both"):
+        game.validate_selection(db, XI, 1)
+    p2.is_womens = True                            # now someone else covers one of them
+    db.commit()
+    game.validate_selection(db, XI, 1)

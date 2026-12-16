@@ -223,7 +223,9 @@ thead .sticky-col-2 { background: var(--pitch-800); z-index: 2; }
 .slot { display: grid; grid-template-columns: 26px 1fr auto auto auto; gap: .5rem; align-items: center; background: rgba(255,255,255,.07); border-radius: 10px; padding: .45rem .5rem; min-height: 46px; }
 .slot .no { font: 700 .85rem var(--display); color: rgba(255,255,255,.5); text-align: center; }
 .slot .who { min-width: 0; }
-.slot .who b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .who b { display: flex; align-items: center; font-weight: 600; min-width: 0; }
+.slot .who b .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.slot .who b .tag { flex: none; }
 .slot .who small { color: rgba(255,255,255,.6); font-size: .75rem; }
 .slot .price { font: 600 .85rem var(--display); color: rgba(255,255,255,.85); }
 .slot.empty { background: transparent; border: 1.5px dashed rgba(255,255,255,.2); }
@@ -445,3 +447,23 @@ a.player-link:hover { color: var(--pitch-600); }
   .section-totals .stat b { font-size: 1.6rem; }
   .section-totals .stat span { font-size: .68rem; }
 }
+
+/* --- Women's / junior tags, team rules, admin price box --- */
+.tag { display: inline-flex; align-items: center; justify-content: center; min-width: 1.35em; height: 1.35em;
+  margin-left: .35rem; padding: 0 .3rem; border-radius: 4px; font-size: .7rem; font-weight: 800;
+  letter-spacing: .02em; vertical-align: middle; line-height: 1; }
+.tag-w { background: #f6dbe6; color: #8a1f4d; }
+.tag-j { background: #dbe8f6; color: #1f4d8a; }
+.tags { margin: .35rem 0 0; }
+.tags .tag { margin: 0 .35rem 0 0; font-size: .78rem; height: auto; padding: .2rem .5rem; }
+.rules-check { list-style: none; margin: .25rem 0 .75rem; padding: 0; font-size: .85rem; }
+.rules-check li { display: flex; gap: .5rem; align-items: baseline; padding: .15rem 0; }
+.rules-check .mark { width: 1rem; text-align: center; font-weight: 800; }
+.rules-check .ok { color: var(--pitch-700); }
+.rules-check .todo { color: #9a5b00; }
+.price-edit { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: flex-end; margin-bottom: 1.25rem; }
+.price-edit > div { flex: 1 1 16rem; }
+.price-edit .price-field input { width: 7rem; }
+.sheet .rules-check .ok { color: #b9e4c9; }
+.sheet .rules-check .todo { color: var(--gold); }
+.sheet .note .tag { margin: 0 .1rem; }

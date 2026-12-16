@@ -146,7 +146,8 @@ def player_page(player_id: int, request: Request, season: str | None = None,
     if season not in seasons:
         season = seasons[0] if seasons else None
     return render(request, "player.html", user, player=player, info=player_json(player),
-                  seasons=seasons, b=scoring.player_breakdown(db, player, season))
+                  seasons=seasons, b=scoring.player_breakdown(db, player, season),
+                  price_min=scoring.MANUAL_PRICE_MIN, price_max=scoring.MANUAL_PRICE_MAX)
 
 
 # --- My team ----------------------------------------------------------------
@@ -167,6 +168,9 @@ def my_team(request: Request, db: Session = Depends(get_db), now=Depends(get_now
                       "hasTeam": team is not None,
                       "budget": game.BUDGET,
                       "teamSize": game.TEAM_SIZE,
+                      "maxPerClub": game.MAX_PER_CLUB,
+                      "minWomens": game.MIN_WOMENS,
+                      "minJuniors": game.MIN_JUNIORS,
                   },
                   next_gameweek=game.next_gameweek(db, now),
                   budget=game.BUDGET, team_size=game.TEAM_SIZE)
@@ -287,8 +291,10 @@ def admin_page(request: Request, db: Session = Depends(get_db), now=Depends(get_
     seasons = sorted({s for (s,) in db.query(Match.season).distinct() if s}, reverse=True)
     gameweeks = db.query(Gameweek).order_by(Gameweek.deadline.desc()).limit(60).all()
     recent = db.query(Match).order_by(Match.match_date.desc(), Match.id.desc()).limit(10).all()
+    manual = (db.query(Player).filter(Player.price_manual.is_(True))
+              .order_by(Player.cost.desc(), Player.name).all())
     return render(request, "admin.html", user, seasons=seasons, gameweeks=gameweeks, now=now,
-                  recent=recent,
+                  recent=recent, manual_prices=manual,
                   players=db.query(Player).count(), teams=db.query(FantasyTeam).count(),
                   users=db.query(User).count())
 
@@ -315,9 +321,39 @@ def admin_prices(request: Request, based_on_season: str = Form(""), csrf: str = 
     _admin_only(user)
     auth.check_csrf(request, csrf)
     r = set_prices(db, based_on_season)
+    kept = (f" {r['kept_manual']} price{'s' if r['kept_manual'] != 1 else ''} set by hand "
+            "left as they were." if r["kept_manual"] else "")
     flash(request, f"Prices set from {r['based_on_season']}: {r['priced_on_form']} players priced on "
-                   f"form, the rest at {r['new_player_price']}.")
+                   f"form, the rest at {r['new_player_price']}.{kept}")
     return redirect("/admin")
+
+
+@router.post("/admin/players/{player_id}/price")
+def admin_player_price(player_id: int, request: Request, price: str = Form(""),
+                       action: str = Form("set"), csrf: str = Form(""),
+                       db: Session = Depends(get_db), user: User | None = Depends(current_user)):
+    _admin_only(user)
+    auth.check_csrf(request, csrf)
+    player = db.get(Player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found")
+    name = player.display_name or player.name
+    try:
+        if action == "clear":
+            scoring.set_manual_price(db, player, None)
+            flash(request, f"{name}'s price will be set automatically next time you set prices.")
+        else:
+            try:
+                value = float(price)
+            except ValueError:
+                raise ValueError("Enter a price, e.g. 8.5.") from None
+            if value != value:  # NaN
+                raise ValueError("Enter a price, e.g. 8.5.")
+            scoring.set_manual_price(db, player, value)
+            flash(request, f"{name} now costs {player.cost:.1f}.")
+    except ValueError as e:
+        flash(request, str(e), "error")
+    return redirect(f"/players/{player_id}")
 
 
 @router.post("/admin/scorecard")

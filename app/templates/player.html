@@ -6,6 +6,10 @@
   <div>
     <div class="eyebrow">{{ [info.club, info.side] | select | join(" · ") or "Player" }}</div>
     <h1>{{ info.name }}</h1>
+    {% if info.womens or info.junior %}<p class="tags">
+      {% if info.womens %}<span class="tag tag-w">Women's</span>{% endif %}
+      {% if info.junior %}<span class="tag tag-j">Junior</span>{% endif %}
+    </p>{% endif %}
     <div class="stats">
       <div class="stat"><b>{{ b.total }}</b><span>Points{% if b.season %} {{ b.season }}{% endif %}</span></div>
       <div class="stat"><b>{{ b.played }}</b><span>Matches</span></div>
@@ -19,6 +23,19 @@
   </nav>
   {% endif %}
 </section>
+
+{% if user and user.is_admin %}
+<form class="card price-edit" method="post" action="/admin/players/{{ player.id }}/price">
+  <input type="hidden" name="csrf" value="{{ csrf }}" />
+  <div>
+    <h3 class="first">Price <span class="pill">Admin</span></h3>
+    <p class="muted small">{% if player.price_manual %}Set by hand: <b>Set prices</b> on the Admin page leaves it alone.{% else %}Set automatically from form. A price you set here stays until you switch it back.{% endif %}</p>
+  </div>
+  <label class="price-field">Price <input type="number" name="price" step="0.1" min="{{ price_min }}" max="{{ price_max }}" value="{{ '%.1f' | format(info.cost) }}" required /></label>
+  <button class="button small" type="submit" name="action" value="set">Save price</button>
+  {% if player.price_manual %}<button class="button ghost small" type="submit" name="action" value="clear" formnovalidate>Use automatic price</button>{% endif %}
+</form>
+{% endif %}
 
 {% if not b.matches %}
   <div class="card empty"><h3>No matches yet</h3><p>Points appear here once this player's matches are added.</p></div>

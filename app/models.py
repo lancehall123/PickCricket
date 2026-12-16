@@ -21,6 +21,11 @@ class Player(Base):
     team = Column(String, nullable=True)
     profile_image_url = Column(String, nullable=True)
     cost = Column(Float, nullable=True)
+    # Set by an admin by hand: "Set prices" leaves it alone until cleared.
+    price_manual = Column(Boolean, nullable=False, default=False)
+    # Played women's or junior cricket in the latest season they played.
+    is_womens = Column(Boolean, nullable=False, default=False)
+    is_junior = Column(Boolean, nullable=False, default=False)
     total_points = Column(Integer, nullable=True, default=0)
     points_breakdown = Column(String, nullable=True)
     performances = relationship("PlayerPerformance", back_populates="player")

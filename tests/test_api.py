@@ -520,3 +520,60 @@ def test_players_with_the_same_name_are_told_apart_on_pages(client, db):
     names = {p["id"]: p["name"] for p in client.get("/api/players").json()["players"]}
     assert names[71] == "Kieran Hall" and names[72] == "Keith Hall"
     assert "<h1>Keith Hall</h1>" in client.get("/players/72").text
+
+
+# --- Admin price box and team-rule data ---
+
+def test_admin_can_set_a_price_on_the_player_page(client, db):
+    _player_with_matches(db)
+    _make_admin(db, client)
+    page = client.get("/players/50").text
+    assert 'action="/admin/players/50/price"' in page
+    token = csrf_of(client, "/players/50")
+    res = client.post("/admin/players/50/price", data={"price": "11.25", "action": "set", "csrf": token},
+                      follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"] == "/players/50"
+    db.expire_all()
+    player = db.get(Player, 50)
+    assert player.cost == 11.2 and player.price_manual
+    assert "A Allrounder now costs 11.2" in client.get("/players/50").text
+    assert "A Allrounder" in client.get("/admin").text       # listed under prices set by hand
+
+    client.post("/admin/players/50/price", data={"action": "clear", "csrf": token})
+    db.expire_all()
+    assert not db.get(Player, 50).price_manual
+
+
+def test_bad_price_is_refused(client, db):
+    _player_with_matches(db)
+    _make_admin(db, client)
+    token = csrf_of(client, "/players/50")
+    for bad in ("", "abc", "nan", "0", "999"):
+        client.post("/admin/players/50/price", data={"price": bad, "action": "set", "csrf": token})
+        db.expire_all()
+        assert db.get(Player, 50).cost == 9.5 and not db.get(Player, 50).price_manual
+
+
+def test_only_admins_can_set_prices(client, db):
+    _player_with_matches(db)
+    assert client.post("/admin/players/50/price", data={"price": "5", "csrf": "x"}).status_code == 403
+    signup(client)
+    assert 'action="/admin/players/50/price"' not in client.get("/players/50").text
+    token = csrf_of(client, "/players/50")
+    assert client.post("/admin/players/50/price",
+                       data={"price": "5", "action": "set", "csrf": token}).status_code == 403
+    db.expire_all()
+    assert db.get(Player, 50).cost == 9.5
+
+
+def test_player_data_carries_tags(client, db):
+    _player_with_matches(db)
+    from app.scoring import refresh_player_tags
+    refresh_player_tags(db.get_bind())
+    p = client.get("/api/players/50").json()
+    assert p["womens"] is True and p["junior"] is False
+
+
+def test_team_rules_on_rules_page(client):
+    html = client.get("/rules").text
+    assert 'id="team-rules"' in html and "same club" in html and "junior cricket" in html

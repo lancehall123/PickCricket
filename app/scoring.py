@@ -343,6 +343,7 @@ def recalculate_player_stats(db: Session, season: str | None = None) -> int:
         player.points_breakdown = "; ".join(breakdowns.get(pid, []))
     db.commit()
     refresh_display_names(db.get_bind())
+    refresh_player_tags(db.get_bind())
     return len(players)
 
 
@@ -360,15 +361,33 @@ def set_prices(db: Session, based_on_season: str) -> dict:
     costs = scale_costs(averages)
 
     players = db.query(Player).all()
-    for player in players:
+    automatic = [p for p in players if not p.price_manual]
+    for player in automatic:
         player.cost = costs.get(player.external_id, NEW_PLAYER_COST)
     db.commit()
     return {
         "based_on_season": based_on_season,
         "players": len(players),
-        "priced_on_form": sum(1 for p in players if p.external_id in costs),
+        "priced_on_form": sum(1 for p in automatic if p.external_id in costs),
         "new_player_price": NEW_PLAYER_COST,
+        "kept_manual": len(players) - len(automatic),
     }
+
+
+MANUAL_PRICE_MIN = 1.0
+MANUAL_PRICE_MAX = 50.0
+
+
+def set_manual_price(db: Session, player: Player, price: float | None) -> None:
+    """Fix a player's price by hand, or (price=None) hand it back to "Set prices"."""
+    if price is None:
+        player.price_manual = False
+    else:
+        if not MANUAL_PRICE_MIN <= price <= MANUAL_PRICE_MAX:
+            raise ValueError(f"A price must be between {MANUAL_PRICE_MIN:.1f} and {MANUAL_PRICE_MAX:.1f}.")
+        player.cost = round(price, 1)
+        player.price_manual = True
+    db.commit()
 
 
 SECTIONS = ("Batting", "Bowling", "Fielding")
@@ -466,6 +485,59 @@ def display_names(players: list[Player]) -> dict[int, str]:
                 label = f"{label} {seen[_norm(label)]}"
             out[p.id] = label
     return out
+
+
+_WOMENS_GRADE = re.compile(r"\bwom[ae]n|\bladies\b|\bgirls\b", re.I)
+_JUNIOR_GRADE = re.compile(r"\bunder\s*\d+|\bu\s?\d{2}\b|\bjunior|\bcolts\b|\byouth\b", re.I)
+
+
+def grade_kind(grade: str | None) -> str | None:
+    """'womens', 'junior' or None (open-age men's and mixed cricket)."""
+    if grade and _WOMENS_GRADE.search(grade):
+        return "womens"
+    if grade and _JUNIOR_GRADE.search(grade):
+        return "junior"
+    return None
+
+
+def player_tags(db: Session) -> dict[int, tuple[bool, bool]]:
+    """(is_womens, is_junior) by player external id.
+
+    Taken from the matches of the latest season each player played in, so
+    a junior who has moved up to open-age cricket stops counting as one.
+    """
+    rows = (db.query(PlayerPerformance.player_id, Match.season, Match.grade)
+            .join(Match, PlayerPerformance.match_id == Match.id).all())
+    latest: dict[int, str] = {}
+    for pid, season, _ in rows:
+        if season and (pid not in latest or season > latest[pid]):
+            latest[pid] = season
+    tags: dict[int, list[bool]] = {}
+    for pid, season, grade in rows:
+        if season != latest.get(pid):
+            continue
+        kind = grade_kind(grade)
+        t = tags.setdefault(pid, [False, False])
+        t[0] |= kind == "womens"
+        t[1] |= kind == "junior"
+    return {pid: (w, j) for pid, (w, j) in tags.items()}
+
+
+def refresh_player_tags(bind) -> int:
+    """Store every player's women's and junior tags. Returns how many changed."""
+    from sqlalchemy.orm import Session as _Session
+    with _Session(bind=bind) as db:
+        tags = player_tags(db)
+        changed = 0
+        for p in db.query(Player).all():
+            if p.external_id not in tags:
+                continue  # no matches: nothing to go on, keep what it has
+            w, j = tags[p.external_id]
+            if bool(p.is_womens) != w or bool(p.is_junior) != j:
+                p.is_womens, p.is_junior = w, j
+                changed += 1
+        db.commit()
+        return changed
 
 
 def refresh_display_names(bind) -> int:

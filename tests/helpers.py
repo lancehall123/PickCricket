@@ -4,8 +4,14 @@ from app.models import Match, Player, PlayerPerformance
 
 
 def make_players(db, n=15, cost=8.0):
-    """n players with ids 1..n and external ids 101..100+n."""
-    players = [Player(id=i, name=f"Player {i}", external_id=100 + i, team="Club", cost=cost)
+    """n players with ids 1..n and external ids 101..100+n.
+
+    They are spread over five clubs (so any 11 of them meet the club limit),
+    player 1 plays women's cricket and player 2 junior cricket.
+    """
+    players = [Player(id=i, name=f"Player {i}", external_id=100 + i,
+                      team=f"Club{'ABCDE'[i % 5]} CC 1st XI", cost=cost,
+                      is_womens=(i == 1), is_junior=(i == 2))
                for i in range(1, n + 1)]
     db.add_all(players)
     db.commit()

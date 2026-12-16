@@ -62,7 +62,7 @@
 <div class="grid">
   <form class="stacked card" method="post" action="/admin/prices">
     <h2 class="first">Set prices</h2>
-    <p class="muted">Before a season starts, price every player from a past season's form. This changes every player's cost.</p>
+    <p class="muted">Before a season starts, price every player from a past season's form. Prices you've set by hand are left alone.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}" />
     <label>Based on season
       <select name="based_on_season" required>
@@ -70,6 +70,18 @@
       </select></label>
     <button class="button" type="submit">Set prices</button>
   </form>
+
+  <section class="stacked card" id="manual-prices">
+    <h2 class="first">Prices set by hand</h2>
+    <p class="muted">To change one player's price, open their page from <a href="/players">Players</a> and use the price box.</p>
+    {% if manual_prices %}
+    <ul class="lineup">
+      {% for p in manual_prices %}
+      <li><span class="who"><a href="/players/{{ p.id }}">{{ p.display_name or p.name }}</a></span><span class="pts">{{ "%.1f" | format(p.cost) }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted small">None yet.</p>{% endif %}
+  </section>
 
   <form class="stacked card" method="post" action="/admin/gameweeks">
     <h2 class="first">Create gameweeks</h2>

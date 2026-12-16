@@ -353,3 +353,63 @@ def test_recalculating_refreshes_display_names(db):
     recalculate_player_stats(db)
     db.expire_all()
     assert sorted(p.display_name for p in db.query(Player)) == ["Keith Hall", "Kieran Hall"]
+
+
+# --- Women's and junior tags, prices set by hand ---
+
+from app.scoring import (grade_kind, refresh_player_tags, set_manual_price,  # noqa: E402
+                         MANUAL_PRICE_MAX)
+
+
+@pytest.mark.parametrize("grade, kind", [
+    ("Women's Division", "womens"), ("Womens Division 1", "womens"), ("Girls U13", "womens"),
+    ("Under 11", "junior"), ("Under 15 B", "junior"), ("U13 Hardball", "junior"),
+    ("Midweek Premier", None), ("T20 Weekend Division Three", None), ("Blincoe Cup", None), (None, None),
+])
+def test_grade_kind(grade, kind):
+    assert grade_kind(grade) == kind
+
+
+def _played(db, pid, match_id, season, grade):
+    db.add(Match(id=match_id, result_id=match_id, match_date=date(int(season), 6, 1),
+                 season=season, grade=grade))
+    db.add(PlayerPerformance(match_id=match_id, player_id=pid, batting_runs=1))
+    db.commit()
+
+
+def test_tags_come_from_latest_season(db):
+    db.add_all([Player(id=1, name="A", external_id=11), Player(id=2, name="B", external_id=12),
+                Player(id=3, name="C", external_id=13, is_junior=True)])
+    db.commit()
+    _played(db, 11, 1, "2026", "Women's Division")
+    _played(db, 11, 2, "2026", "Midweek Division One")    # plays both: still a women's player
+    _played(db, 12, 3, "2025", "Under 15")
+    _played(db, 12, 4, "2026", "Midweek Premier")          # moved up: no longer a junior
+    refresh_player_tags(db.get_bind())
+    db.expire_all()
+    a, b, c = (db.get(Player, i) for i in (1, 2, 3))
+    assert (a.is_womens, a.is_junior) == (True, False)
+    assert (b.is_womens, b.is_junior) == (False, False)
+    assert c.is_junior                                      # no matches: left as it was
+
+
+def test_manual_price_survives_set_prices(db):
+    _seed(db)
+    star, steady, newcomer = _players(db)
+    set_manual_price(db, newcomer, 12.34)
+    assert newcomer.cost == 12.3 and newcomer.price_manual
+    result = set_prices(db, "2025")
+    assert newcomer.cost == 12.3 and result["kept_manual"] == 1
+    set_manual_price(db, newcomer, None)                    # back to automatic
+    set_prices(db, "2025")
+    assert newcomer.cost == NEW_PLAYER_COST and not newcomer.price_manual
+
+
+@pytest.mark.parametrize("price", [0.0, -5.0, MANUAL_PRICE_MAX + 0.1, float("inf")])
+def test_manual_price_out_of_range(db, price):
+    _seed(db)
+    player = _players(db)[0]
+    before = player.cost
+    with pytest.raises(ValueError):
+        set_manual_price(db, player, price)
+    assert player.cost == before and not player.price_manual

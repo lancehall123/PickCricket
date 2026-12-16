@@ -17,9 +17,10 @@
       <div class="labels"><span><b id="count">0</b> / {{ team_size }} players</span><span><b id="left">{{ budget | int }}.0</b> left of {{ budget | int }}</span></div>
       <div class="meter" id="meter"><i></i></div>
     </div>
+    <ul class="rules-check" id="rules-check" aria-label="Team rules"></ul>
     <ol class="slots" id="squad"></ol>
     <button type="submit" id="save" class="button gold save">{{ "Save changes" if team else "Create team" }}</button>
-    <p class="note">Tap <b>C</b> to make a player captain: they score double. <a href="/rules">How scoring works</a></p>
+    <p class="note">Tap <b>C</b> to make a player captain: they score double. <span class="tag tag-w">W</span> plays women's cricket, <span class="tag tag-j">J</span> junior cricket. <a href="/rules#team-rules">Team rules</a></p>
     <div id="message" class="flash" role="status"></div>
   </aside>
 
@@ -28,6 +29,11 @@
       <input type="search" id="filter" placeholder="Search players or clubs" aria-label="Search players" />
       <div class="row">
         <select id="club" aria-label="Club"><option value="">All clubs</option></select>
+        <select id="kind" aria-label="Type of player">
+          <option value="">All players</option>
+          <option value="womens">Women's players</option>
+          <option value="junior">Junior players</option>
+        </select>
         <select id="sort" aria-label="Sort by">
           <option value="points">Most points</option>
           <option value="cost-desc">Highest price</option>

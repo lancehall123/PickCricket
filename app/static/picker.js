@@ -11,7 +11,7 @@
 
   const $ = id => document.getElementById(id);
   const rows = $("player-rows"), message = $("message"), nameInput = $("team-name");
-  const filter = $("filter"), clubSelect = $("club"), sortSelect = $("sort"), affordable = $("affordable");
+  const filter = $("filter"), clubSelect = $("club"), kindSelect = $("kind"), sortSelect = $("sort"), affordable = $("affordable");
   nameInput.value = data.teamName;
 
   for (const club of [...new Set(data.players.map(p => p.club).filter(Boolean))].sort()) {
@@ -27,6 +27,35 @@
   const show = (text, kind) => { message.textContent = text || ""; message.className = `flash ${kind || ""}`; };
   const spent = () => [...picked].reduce((sum, id) => sum + byId.get(id).cost, 0);
   const sideOf = p => [p.club, p.side].filter(Boolean).join(" · ");
+  const clubCount = club => [...picked].filter(id => byId.get(id).club === club).length;
+  const clubFull = p => Boolean(p.club) && clubCount(p.club) >= data.maxPerClub;
+  const tagsOf = p => {
+    const tags = [];
+    if (p.womens) tags.push(el("span", "tag tag-w", "W"));
+    if (p.junior) tags.push(el("span", "tag tag-j", "J"));
+    for (const t of tags) t.title = t.textContent === "W" ? "Plays women's cricket" : "Plays junior cricket";
+    return tags;
+  };
+
+  function ruleStatus() {
+    const players = [...picked].map(id => byId.get(id));
+    const w = players.filter(p => p.womens).length;
+    const j = players.filter(p => p.junior).length;
+    const either = players.filter(p => p.womens || p.junior).length;
+    const counts = {};
+    for (const p of players) if (p.club) counts[p.club] = (counts[p.club] || 0) + 1;
+    const [topClub, top] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0] || ["", 0];
+    const rules = [
+      { ok: w >= data.minWomens, text: `At least ${data.minWomens} women's player (${w})` },
+      { ok: j >= data.minJuniors, text: `At least ${data.minJuniors} junior player (${j})` },
+      { ok: top <= data.maxPerClub,
+        text: top ? `At most ${data.maxPerClub} per club (${topClub}: ${top})` : `At most ${data.maxPerClub} per club` },
+    ];
+    if (w >= data.minWomens && j >= data.minJuniors && either < data.minWomens + data.minJuniors) {
+      rules.push({ ok: false, text: "One player can't count as both women's and junior" });
+    }
+    return rules;
+  }
 
   function renderSheet() {
     const squad = $("squad");
@@ -36,7 +65,9 @@
       const p = byId.get(id);
       const li = el("li", "slot" + (id === captain ? " is-captain" : ""));
       const who = el("span", "who");
-      who.append(el("b", "", p.name), el("small", "", sideOf(p)));
+      const nm = el("b");
+      nm.append(el("span", "nm", p.name), ...tagsOf(p));
+      who.append(nm, el("small", "", sideOf(p)));
       const cap = el("button", "icon-btn cap-btn", "C");
       cap.type = "button";
       cap.setAttribute("aria-pressed", String(id === captain));
@@ -61,14 +92,23 @@
     const meter = $("meter");
     meter.classList.toggle("over", left < -1e-9);
     meter.firstElementChild.style.width = `${Math.min(100, (total / data.budget) * 100)}%`;
+    const checks = $("rules-check");
+    checks.replaceChildren();
+    for (const r of ruleStatus()) {
+      const li = el("li", r.ok ? "ok" : "todo", r.text);
+      li.prepend(el("span", "mark", r.ok ? "✓" : "•"));
+      checks.append(li);
+    }
   }
 
   function visiblePlayers() {
     const q = filter.value.trim().toLowerCase();
     const club = clubSelect.value;
+    const kind = kindSelect.value;
     const left = data.budget - spent();
     const list = data.players.filter(p =>
       (!club || p.club === club) &&
+      (!kind || p[kind]) &&
       (!q || `${p.name} ${p.team ?? ""}`.toLowerCase().includes(q)) &&
       (!affordable.checked || picked.has(p.id) || p.cost <= left + 1e-9));
     const sorts = {
@@ -94,13 +134,14 @@
       name.rel = "noopener";
       name.title = "Points breakdown (opens in a new tab)";
       const nameLine = el("b");
-      nameLine.append(name);
+      nameLine.append(name, ...tagsOf(p));
       who.append(nameLine, el("small", "", sideOf(p)));
       const pts = el("span", "pts", p.total_points);
       pts.append(el("small", "", "pts"));
-      const full = !isPicked && picked.size >= data.teamSize;
+      const full = !isPicked && (picked.size >= data.teamSize || clubFull(p));
       const add = el("button", "button small add-btn" + (isPicked ? " added" : full ? " full" : ""), isPicked ? "Remove" : "Add");
-      if (full) add.title = `Your XI is full. Remove a player first.`;
+      if (full) add.title = picked.size >= data.teamSize ? "Your XI is full. Remove a player first."
+                                                         : `You already have ${data.maxPerClub} players from ${p.club}.`;
       add.type = "button";
       add.setAttribute("aria-label", `${isPicked ? "Remove" : "Add"} ${p.name}`);
       add.addEventListener("click", () => toggle(p.id));
@@ -119,6 +160,9 @@
     } else if (picked.size >= data.teamSize) {
       show(`You already have ${data.teamSize} players. Remove one first.`, "error");
       return;
+    } else if (clubFull(byId.get(id))) {
+      show(`You already have ${data.maxPerClub} players from ${byId.get(id).club}. That's the most from one club.`, "error");
+      return;
     } else {
       picked.add(id);
     }
@@ -129,6 +173,7 @@
   const resetAndRender = () => { shown = PAGE; renderList(); };
   filter.addEventListener("input", resetAndRender);
   clubSelect.addEventListener("change", resetAndRender);
+  kindSelect.addEventListener("change", resetAndRender);
   sortSelect.addEventListener("change", resetAndRender);
   affordable.addEventListener("change", resetAndRender);
   $("more").addEventListener("click", () => { shown += PAGE; renderList(); });
