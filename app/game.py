@@ -37,8 +37,8 @@ from app.scoring import DEFAULT_COST, score_performance
 TEAM_SIZE = 11
 BUDGET = 100.0
 MAX_PER_CLUB = 4
-MIN_WOMENS = 1   # players who play women's cricket
-MIN_JUNIORS = 1  # players who play junior cricket
+MIN_WOMENS = 2   # players who play women's cricket
+MIN_JUNIORS = 2  # players who play junior cricket
 CAPTAIN_MULTIPLIER = 2
 LOCAL_TZ = ZoneInfo("Europe/Isle_of_Man")
 
@@ -136,15 +136,19 @@ def validate_selection(db: Session, player_ids: list[int], captain_id: int | Non
     womens = {p.id for p in players if p.is_womens}
     juniors = {p.id for p in players if p.is_junior}
     if len(womens) < MIN_WOMENS:
-        raise SelectionError(f"Pick at least {MIN_WOMENS} player{'s' if MIN_WOMENS > 1 else ''} "
-                             "who plays women's cricket.")
+        raise SelectionError(f"Pick at least {_players_who(MIN_WOMENS)} women's cricket "
+                             f"(you have {len(womens)}).")
     if len(juniors) < MIN_JUNIORS:
-        raise SelectionError(f"Pick at least {MIN_JUNIORS} player{'s' if MIN_JUNIORS > 1 else ''} "
-                             "who plays junior cricket.")
+        raise SelectionError(f"Pick at least {_players_who(MIN_JUNIORS)} junior cricket "
+                             f"(you have {len(juniors)}).")
     if len(womens | juniors) < MIN_WOMENS + MIN_JUNIORS:
-        raise SelectionError("One player can't count as both your women's and your junior pick: "
+        raise SelectionError("One player can't count as both a women's and a junior pick: "
                              "add another women's or junior player.")
     return players
+
+
+def _players_who(n: int) -> str:
+    return "1 player who plays" if n == 1 else f"{n} players who play"
 
 
 def club_of(player: Player) -> str:

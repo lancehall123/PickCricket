@@ -21,9 +21,9 @@
   </ul>
   <h3 id="team-rules">Team rules</h3>
   <ul class="rule-list">
-    <li><span>At least <b>{{ game.MIN_WOMENS }} player who plays women's cricket</b> <span class="tag tag-w">W</span>.</span></li>
-    <li><span>At least <b>{{ game.MIN_JUNIORS }} player who plays junior cricket</b> (Under 11, 13 or 15) <span class="tag tag-j">J</span>.</span></li>
-    <li><span>One player can't count for both: a junior who also plays women's cricket fills one of the two places, not both.</span></li>
+    <li><span>At least <b>{{ game.MIN_WOMENS }} player{{ "s" if game.MIN_WOMENS != 1 }} who play{{ "s" if game.MIN_WOMENS == 1 }} women's cricket</b> <span class="tag tag-w">W</span>.</span></li>
+    <li><span>At least <b>{{ game.MIN_JUNIORS }} player{{ "s" if game.MIN_JUNIORS != 1 }} who play{{ "s" if game.MIN_JUNIORS == 1 }} junior cricket</b> (Under 11, 13 or 15) <span class="tag tag-j">J</span>.</span></li>
+    <li><span>One player can't count twice: a junior who also plays women's cricket fills one of those {{ game.MIN_WOMENS + game.MIN_JUNIORS }} places, not two.</span></li>
     <li><span>At most <b>{{ game.MAX_PER_CLUB }} players from the same club</b>, across all its teams.</span></li>
     <li><span>Whether a player counts as women's or junior depends on the matches they played in their most recent season.</span></li>
   </ul>

@@ -46,8 +46,8 @@
     for (const p of players) if (p.club) counts[p.club] = (counts[p.club] || 0) + 1;
     const [topClub, top] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0] || ["", 0];
     const rules = [
-      { ok: w >= data.minWomens, text: `At least ${data.minWomens} women's player (${w})` },
-      { ok: j >= data.minJuniors, text: `At least ${data.minJuniors} junior player (${j})` },
+      { ok: w >= data.minWomens, text: `At least ${data.minWomens} women's player${data.minWomens === 1 ? "" : "s"} (${w})` },
+      { ok: j >= data.minJuniors, text: `At least ${data.minJuniors} junior player${data.minJuniors === 1 ? "" : "s"} (${j})` },
       { ok: top <= data.maxPerClub,
         text: top ? `At most ${data.maxPerClub} per club (${topClub}: ${top})` : `At most ${data.maxPerClub} per club` },
     ];
