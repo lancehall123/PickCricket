@@ -238,7 +238,7 @@ thead .sticky-col-2 { background: var(--pitch-800); z-index: 2; }
 .remove-btn:hover { background: rgba(255,255,255,.12); color: #fff; }
 .sheet .save { width: 100%; margin-top: 1rem; }
 .sheet .note { font-size: .8rem; color: rgba(255,255,255,.7); margin: .6rem 0 0; text-align: center; }
-.sheet .flash { margin: .75rem 0 0; }
+.sheet .flash { margin: .75rem 0 0; color: var(--ink); }
 
 .market .tools { display: grid; gap: .6rem; margin-bottom: .75rem; }
 .market .tools .row select { width: auto; }
@@ -467,3 +467,5 @@ a.player-link:hover { color: var(--pitch-600); }
 .sheet .rules-check .ok { color: #b9e4c9; }
 .sheet .rules-check .todo { color: var(--gold); }
 .sheet .note .tag { margin: 0 .1rem; }
+.sheet .random-btn { width: 100%; margin: .25rem 0 .6rem; color: #fff; background: transparent; box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
+.sheet .random-btn:hover { background: rgba(255,255,255,.1); }

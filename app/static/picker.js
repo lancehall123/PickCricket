@@ -153,6 +153,55 @@
 
   function render() { renderSheet(); renderList(); }
 
+  // A random XI that meets every rule: two (or more) women's and junior
+  // players who aren't the same people, the club limit and the budget.
+  // Players who've scored this season are preferred, so it isn't full of
+  // people who no longer play.
+  function randomTeam() {
+    const shuffle = list => {
+      const a = [...list];
+      for (let i = a.length - 1; i > 0; i--) {
+        const k = Math.floor(Math.random() * (i + 1));
+        [a[i], a[k]] = [a[k], a[i]];
+      }
+      return a;
+    };
+    const active = data.players.filter(p => p.total_points !== 0);
+    const pool = active.length >= data.teamSize * 3 ? active : data.players;
+    const cheapest = Math.min(...pool.map(p => p.cost));
+    for (let attempt = 0; attempt < 500; attempt++) {
+      const team = [], clubs = {};
+      let spent = 0;
+      const fits = p => {
+        if (team.includes(p) || (p.club && (clubs[p.club] || 0) >= data.maxPerClub)) return false;
+        const slotsAfter = data.teamSize - team.length - 1;
+        return spent + p.cost + slotsAfter * cheapest <= data.budget + 1e-9;
+      };
+      const add = p => { team.push(p); spent += p.cost; if (p.club) clubs[p.club] = (clubs[p.club] || 0) + 1; };
+      const take = (list, n) => { for (const p of shuffle(list)) { if (n <= 0) break; if (fits(p)) { add(p); n--; } } return n <= 0; };
+      if (!take(pool.filter(p => p.womens), data.minWomens)) continue;
+      if (!take(pool.filter(p => p.junior), data.minJuniors)) continue;
+      if (!take(pool, data.teamSize - team.length)) continue;
+      return team;
+    }
+    return null;
+  }
+
+  $("random").addEventListener("click", () => {
+    if (picked.size && !window.confirm("Replace the players you've picked with a random team?")) return;
+    const team = randomTeam();
+    if (!team) {
+      show("Couldn't find a random team that fits the rules. Try again.", "error");
+      return;
+    }
+    picked.clear();
+    for (const p of team) picked.add(p.id);
+    captain = team[Math.floor(Math.random() * team.length)].id;
+    shown = PAGE;
+    render();
+    show(`Random team picked, captain ${byId.get(captain).name}. Save to keep it, or press again for another.`, "ok");
+  });
+
   function toggle(id) {
     if (picked.has(id)) {
       picked.delete(id);
