@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from app import auth, game, loader, scoring
+from app import season as season_setup
 from app.auth import current_user
 from app.clock import get_now
 from app.database import get_db
@@ -42,6 +43,12 @@ def _day_month(value: date | str | None) -> str:
     return f"{d.day} {d:%b}"
 
 
+def _long_date(value: date | None) -> str:
+    """19 Apr 2027."""
+    return f"{value.day} {value:%b %Y}" if value else ""
+
+
+templates.env.filters["long_date"] = _long_date
 templates.env.filters["local_time"] = _local_time
 templates.env.filters["iso_utc"] = _iso_utc
 templates.env.filters["day_month"] = _day_month
@@ -287,16 +294,51 @@ def admin_page(request: Request, db: Session = Depends(get_db), now=Depends(get_
     if (r := _login_required(request, user)):
         return r
     _admin_only(user)
+    return render(request, "admin.html", user, **_admin_context(db, now))
+
+
+def _admin_context(db: Session, now: datetime, **extra) -> dict:
     from app.models import Gameweek, Match
-    seasons = sorted({s for (s,) in db.query(Match.season).distinct() if s}, reverse=True)
+    seasons = season_setup.loaded_seasons(db)
     gameweeks = db.query(Gameweek).order_by(Gameweek.deadline.desc()).limit(60).all()
     recent = db.query(Match).order_by(Match.match_date.desc(), Match.id.desc()).limit(10).all()
     manual = (db.query(Player).filter(Player.price_manual.is_(True))
               .order_by(Player.cost.desc(), Player.name).all())
-    return render(request, "admin.html", user, seasons=seasons, gameweeks=gameweeks, now=now,
-                  recent=recent, manual_prices=manual,
-                  players=db.query(Player).count(), teams=db.query(FantasyTeam).count(),
-                  users=db.query(User).count())
+    new_season = {"season": season_setup.suggested_season(db, now.date()),
+                  "first_match": "", "last_match": "", "price_from": seasons[0] if seasons else ""}
+    return dict(seasons=seasons, gameweeks=gameweeks, now=now, recent=recent, manual_prices=manual,
+                players=db.query(Player).count(), teams=db.query(FantasyTeam).count(),
+                users=db.query(User).count(), new_season=new_season, plan=None) | extra
+
+
+@router.post("/admin/season", response_class=HTMLResponse)
+def admin_season(request: Request, season: str = Form(""), first_match: str = Form(""),
+                 last_match: str = Form(""), price_from: str = Form(""), action: str = Form("preview"),
+                 csrf: str = Form(""), db: Session = Depends(get_db), now=Depends(get_now),
+                 user: User | None = Depends(current_user)):
+    _admin_only(user)
+    auth.check_csrf(request, csrf)
+    form = {"season": season, "first_match": first_match, "last_match": last_match,
+            "price_from": price_from}
+    try:
+        try:
+            first, last = date.fromisoformat(first_match), date.fromisoformat(last_match)
+        except ValueError:
+            raise ValueError("Give the first and last match dates.") from None
+        plan = season_setup.plan_season(db, season, first, last, price_from, now)
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return render(request, "admin.html", user, **_admin_context(db, now, new_season=form))
+    if action != "start":
+        return render(request, "admin.html", user, **_admin_context(db, now, new_season=form, plan=plan))
+
+    r = season_setup.start_season(db, plan, now)
+    msg = f"Season {r['season']} started: {r['gameweeks']} gameweeks created"
+    if r["prices"]:
+        msg += f", players priced on {r['prices']['based_on_season']} form"
+    msg += f", and {r['teams_cleared']} team{'s' if r['teams_cleared'] != 1 else ''} cleared to pick again."
+    flash(request, msg)
+    return redirect("/admin")
 
 
 @router.post("/admin/gameweeks")

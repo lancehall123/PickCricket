@@ -71,11 +71,19 @@ committed. Loading recalculates player points but never changes prices.
 
 ## Starting a new season
 
-1. Load last season's results, if they are not loaded already.
-2. Set prices from last season's form:
-   on the Admin page, or `POST /api/admin/prices`.
-   Players with fewer than 3 matches that season, and anyone new, cost 7.5.
-3. Create the gameweeks on the Admin page (season, first Monday, number of weeks).
+1. Load last season's results, if they are not loaded already, and back up
+   the database (`python -m app.manage backup <file>`).
+2. On the Admin page, use **Start a new season**: give the season's name and
+   its first and last match dates, choose the season to price players on, and
+   press Preview. It shows what will happen; press Start to do it. It:
+   - creates weekly gameweeks covering the first to the last match week;
+   - prices players on that season's form (players with fewer than 3 matches
+     then are priced on the season before, and anyone else costs 7.5).
+     Prices set by hand are kept;
+   - clears every team's XI, so everyone picks again at the new prices. Team
+     names, accounts and past scores are kept.
+   It refuses while another season still has gameweeks to play.
+3. Check prices, and adjust any by hand on the player's page.
 4. Share the site and the sign-up code with your league.
 5. During the season, run the loader with the new season's id after each
    round of matches. Prices stay fixed; points and the league table update.

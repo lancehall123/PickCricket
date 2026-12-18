@@ -59,6 +59,45 @@
 </div>
 {% endif %}
 
+<section class="card season-start" id="new-season">
+  <h2 class="first">Start a new season</h2>
+  {% if plan %}
+  <p>Starting <b>{{ plan.season }}</b> will:</p>
+  <ul class="plan">
+    <li>Create <b>{{ plan.weeks }} weekly gameweeks</b>, from Monday {{ plan.first_monday | long_date }} to Sunday {{ plan.last_sunday | long_date }}. Teams lock for gameweek 1 at the start of that first Monday (00:00).</li>
+    {% if plan.price_from %}
+    <li>Price players on their <b>{{ plan.price_from }}</b> form{% if plan.price_fallback %}, or their {{ plan.price_fallback }} form if they played fewer than 3 matches in {{ plan.price_from }}{% endif %}. Everyone else costs the new-player price. Prices set by hand stay as they are.</li>
+    {% else %}<li>Leave prices as they are.</li>{% endif %}
+    <li>Clear the XI of <b>{{ plan.teams_to_clear }} team{{ "s" if plan.teams_to_clear != 1 }}</b>, so everyone picks again at the new prices. Team names, accounts and past scores are kept.</li>
+  </ul>
+  <p class="muted small">This can't be undone from here, so take a backup first if you want one.</p>
+  <form class="inline-actions" method="post" action="/admin/season">
+    <input type="hidden" name="csrf" value="{{ csrf }}" />
+    <input type="hidden" name="season" value="{{ new_season.season }}" />
+    <input type="hidden" name="first_match" value="{{ new_season.first_match }}" />
+    <input type="hidden" name="last_match" value="{{ new_season.last_match }}" />
+    <input type="hidden" name="price_from" value="{{ new_season.price_from }}" />
+    <button class="button" type="submit" name="action" value="start">Start {{ plan.season }}</button>
+    <a class="button ghost" href="/admin#new-season">Change settings</a>
+  </form>
+  {% else %}
+  <p class="muted">Sets up the whole season in one go: weekly gameweeks, prices from last season's form, and fresh teams for everyone. You'll see exactly what will happen before anything changes.</p>
+  <form class="stacked season-form" method="post" action="/admin/season">
+    <input type="hidden" name="csrf" value="{{ csrf }}" />
+    <input type="hidden" name="action" value="preview" />
+    <label>Season <input type="text" name="season" required maxlength="20" value="{{ new_season.season }}" /></label>
+    <label>First match date <input type="date" name="first_match" required value="{{ new_season.first_match }}" /></label>
+    <label>Last match date <input type="date" name="last_match" required value="{{ new_season.last_match }}" /></label>
+    <label>Price players on
+      <select name="price_from">
+        {% for s in seasons %}<option{% if s == new_season.price_from %} selected{% endif %}>{{ s }}</option>{% endfor %}
+        <option value=""{% if not new_season.price_from %} selected{% endif %}>Don't change prices</option>
+      </select></label>
+    <button class="button" type="submit">Preview</button>
+  </form>
+  {% endif %}
+</section>
+
 <div class="grid">
   <form class="stacked card" method="post" action="/admin/prices">
     <h2 class="first">Set prices</h2>
@@ -85,7 +124,7 @@
 
   <form class="stacked card" method="post" action="/admin/gameweeks">
     <h2 class="first">Create gameweeks</h2>
-    <p class="muted">Weekly, Monday to Sunday, each locking at midnight at the start of its Monday.</p>
+    <p class="muted">For adding weeks by hand. To start a season, use "Start a new season" above. Weekly, Monday to Sunday, each locking at midnight at the start of its Monday.</p>
     <input type="hidden" name="csrf" value="{{ csrf }}" />
     <label>Season <input type="text" name="season" required placeholder="2026" /></label>
     <label>First Monday <input type="date" name="first_day" required /></label>

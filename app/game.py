@@ -68,18 +68,23 @@ def generate_gameweeks(db: Session, season: str, first_day: date, weeks: int) ->
         if n in existing:
             continue
         start = first_day + timedelta(weeks=n - 1)
-        local_deadline = datetime.combine(start, time(0, 0), tzinfo=LOCAL_TZ)
         gw = Gameweek(
             season=season,
             number=n,
             start_date=start,
             end_date=start + timedelta(days=6),
-            deadline=local_deadline.astimezone(UTC).replace(tzinfo=None),
+            deadline=deadline_for(start),
         )
         db.add(gw)
         created.append(gw)
     db.commit()
     return created
+
+
+def deadline_for(start: date) -> datetime:
+    """Midnight at the start of a gameweek's first day, Isle of Man time, as naive UTC."""
+    local = datetime.combine(start, time(0, 0), tzinfo=LOCAL_TZ)
+    return local.astimezone(UTC).replace(tzinfo=None)
 
 
 def next_gameweek(db: Session, now: datetime) -> Gameweek | None:
@@ -158,14 +163,17 @@ def club_of(player: Player) -> str:
 def lock_past_gameweeks(db: Session, team: FantasyTeam, now: datetime) -> None:
     """Copy the team's current XI into every passed gameweek not yet locked.
 
-    Gameweeks whose deadline came before the team existed are skipped.
+    Gameweeks whose deadline came before the current XI was picked are
+    skipped: the team didn't exist then, or was empty (e.g. cleared for a new
+    season), so it has nothing to lock for them.
     """
     done = {
         gw_id
         for (gw_id,) in db.query(GameweekSelection.gameweek_id).filter_by(team_id=team.id).distinct()
     }
+    picked = team.selected_at or team.created_at
     for gw in locked_gameweeks(db, now):
-        if gw.id in done or gw.deadline <= team.created_at:
+        if gw.id in done or gw.deadline <= picked:
             continue
         for tp in team.players:
             db.add(GameweekSelection(
@@ -192,7 +200,7 @@ def create_team(db: Session, user: User, name: str, player_ids: list[int],
     name = clean_team_name(name)
     validate_selection(db, player_ids, captain_id)
 
-    team = FantasyTeam(name=name, created_at=now, user_id=user.id)
+    team = FantasyTeam(name=name, created_at=now, selected_at=now, user_id=user.id)
     team.players = [
         FantasyTeamPlayer(player_id=pid, is_captain=(pid == captain_id)) for pid in player_ids
     ]
@@ -215,6 +223,7 @@ def update_selection(db: Session, team: FantasyTeam, player_ids: list[int],
     team.players = [
         FantasyTeamPlayer(player_id=pid, is_captain=(pid == captain_id)) for pid in player_ids
     ]
+    team.selected_at = now
     db.commit()
 
 

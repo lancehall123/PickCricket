@@ -347,18 +347,22 @@ def recalculate_player_stats(db: Session, season: str | None = None) -> int:
     return len(players)
 
 
-def set_prices(db: Session, based_on_season: str) -> dict:
+def set_prices(db: Session, based_on_season: str, fallback_season: str | None = None) -> dict:
     """Price every player from their average points per match in a season.
 
     Run this before a season starts, based on the previous season. Players
-    with fewer than MIN_MATCHES_FOR_PRICE matches that season get
-    NEW_PLAYER_COST.
+    with fewer than MIN_MATCHES_FOR_PRICE matches that season are priced on
+    fallback_season (usually the season before) if they played enough then,
+    and otherwise get NEW_PLAYER_COST. Prices set by hand are left alone.
     """
-    totals, matches, _ = _season_totals(db, based_on_season)
-    averages = {
-        pid: totals[pid] / n for pid, n in matches.items() if n >= MIN_MATCHES_FOR_PRICE
-    }
-    costs = scale_costs(averages)
+    def averages(season):
+        totals, matches, _ = _season_totals(db, season)
+        return {pid: totals[pid] / n for pid, n in matches.items() if n >= MIN_MATCHES_FOR_PRICE}
+
+    main = averages(based_on_season)
+    older = averages(fallback_season) if fallback_season else {}
+    from_older = {pid: avg for pid, avg in older.items() if pid not in main}
+    costs = scale_costs({**main, **from_older})
 
     players = db.query(Player).all()
     automatic = [p for p in players if not p.price_manual]
@@ -367,8 +371,10 @@ def set_prices(db: Session, based_on_season: str) -> dict:
     db.commit()
     return {
         "based_on_season": based_on_season,
+        "fallback_season": fallback_season,
         "players": len(players),
-        "priced_on_form": sum(1 for p in automatic if p.external_id in costs),
+        "priced_on_form": sum(1 for p in automatic if p.external_id in main),
+        "priced_on_fallback": sum(1 for p in automatic if p.external_id in from_older),
         "new_player_price": NEW_PLAYER_COST,
         "kept_manual": len(players) - len(automatic),
     }

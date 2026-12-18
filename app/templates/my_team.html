@@ -10,6 +10,10 @@
   {% if team %}<a class="button ghost small" href="/teams/{{ team.id }}">Past weeks</a>{% endif %}
 </div>
 
+{% if team and not team.players and next_gameweek %}
+<div class="flash">A new season is starting. Pick your XI for {{ next_gameweek.season }} at the new prices and save it before the deadline.</div>
+{% endif %}
+
 <form id="picker" class="picker" data-csrf="{{ csrf }}">
   <aside class="sheet" aria-label="Your team sheet">
     <label>Team name <input class="name-input" type="text" id="team-name" maxlength="50" required placeholder="e.g. Silly Mid-Offs" /></label>

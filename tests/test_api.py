@@ -577,3 +577,53 @@ def test_player_data_carries_tags(client, db):
 def test_team_rules_on_rules_page(client):
     html = client.get("/rules").text
     assert 'id="team-rules"' in html and "same club" in html and "junior cricket" in html
+
+
+def test_admin_new_season_preview_then_start(client, db, clock):
+    from app.models import Gameweek
+    make_players(db)
+    clock.now = datetime(2026, 12, 18, 12, 0)
+    _make_admin(db, client)
+    page = client.get("/admin").text
+    assert "Start a new season" in page and 'value="2027"' in page
+    token = csrf_of(client, "/admin")
+    form = {"season": "2027", "first_match": "2027-04-21", "last_match": "2027-09-11",
+            "price_from": "", "csrf": token}
+    res = client.post("/admin/season", data=form)
+    assert res.status_code == 200
+    assert "21 weekly gameweeks" in res.text and "19 Apr 2027" in res.text and "Start 2027" in res.text
+    assert db.query(Gameweek).count() == 0                     # preview changes nothing
+
+    res = client.post("/admin/season", data={**form, "action": "start"})
+    assert "Season 2027 started: 21 gameweeks created" in res.text
+    assert db.query(Gameweek).filter_by(season="2027").count() == 21
+
+    res = client.post("/admin/season", data={**form, "action": "start"})
+    assert "already been started" in res.text
+    assert db.query(Gameweek).count() == 21
+
+
+def test_admin_new_season_bad_dates(client, db, clock):
+    clock.now = datetime(2026, 12, 18, 12, 0)
+    _make_admin(db, client)
+    res = client.post("/admin/season", data={"season": "2027", "first_match": "", "last_match": "",
+                                             "csrf": csrf_of(client, "/admin")})
+    assert "Give the first and last match dates" in res.text
+
+
+def test_only_admins_start_seasons(client, db):
+    signup(client)
+    res = client.post("/admin/season", data={"season": "2027", "first_match": "2027-04-21",
+                                             "last_match": "2027-09-11", "action": "start",
+                                             "csrf": csrf_of(client, "/account")})
+    assert res.status_code == 403
+
+
+def test_my_team_prompts_after_season_clear(client, db, clock, season):
+    from app import season as season_setup
+    signup(client)
+    create_team(client)
+    clock.now = datetime(2025, 6, 1, 12, 0)          # the 2025 gameweeks are over
+    plan = season_setup.plan_season(db, "2026", date(2026, 4, 20), date(2026, 5, 1), None, clock.now)
+    season_setup.start_season(db, plan, clock.now)
+    assert "A new season is starting" in client.get("/my-team").text

@@ -92,6 +92,10 @@ class FantasyTeam(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
     created_at = Column(DateTime, default=_utcnow)
+    # When the current XI was picked (UTC). Gameweeks whose deadline came
+    # before this never had this XI, so it is never locked into them.
+    # Null for teams saved before this was recorded: created_at is used.
+    selected_at = Column(DateTime, nullable=True)
     # One team per user. Nullable only for teams made before accounts existed.
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, unique=True)
 

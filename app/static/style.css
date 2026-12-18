@@ -469,3 +469,11 @@ a.player-link:hover { color: var(--pitch-600); }
 .sheet .note .tag { margin: 0 .1rem; }
 .sheet .random-btn { width: 100%; margin: .25rem 0 .6rem; color: #fff; background: transparent; box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
 .sheet .random-btn:hover { background: rgba(255,255,255,.1); }
+
+/* Admin: start a new season */
+.season-start { margin: 1.5rem 0; }
+.season-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .75rem; align-items: end; }
+.season-form > .button { justify-self: start; }
+.season-start .plan { margin: .5rem 0 1rem; padding-left: 1.2rem; }
+.season-start .plan li { margin: .35rem 0; }
+.inline-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
