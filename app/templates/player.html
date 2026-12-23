@@ -6,7 +6,8 @@
   <div>
     <div class="eyebrow">{{ [info.club, info.side] | select | join(" · ") or "Player" }}</div>
     <h1>{{ info.name }}</h1>
-    {% if info.womens or info.junior %}<p class="tags">
+    {% if info.role or info.womens or info.junior %}<p class="tags">
+      {% if info.role %}<span class="tag tag-role">{{ roles[info.role] }}</span>{% endif %}
       {% if info.womens %}<span class="tag tag-w">Women's</span>{% endif %}
       {% if info.junior %}<span class="tag tag-j">Junior</span>{% endif %}
     </p>{% endif %}

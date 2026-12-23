@@ -14,6 +14,7 @@ after a deadline without first being locked.
 """
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -225,6 +226,73 @@ def update_selection(db: Session, team: FantasyTeam, player_ids: list[int],
     ]
     team.selected_at = now
     db.commit()
+
+
+def default_team_name(user: User) -> str:
+    return f"{user.display_name}'s XI"[:50]
+
+
+@dataclass
+class SaveResult:
+    team: FantasyTeam
+    complete: bool          # the picks are a legal XI, and are now the team in play
+    problem: str | None     # why not, when they aren't
+    has_xi: bool            # the team has a complete XI in play (this one or an earlier one)
+
+
+def draft_picks(team: FantasyTeam) -> tuple[list[int], int | None] | None:
+    if not team or not team.draft:
+        return None
+    d = json.loads(team.draft)
+    return d.get("player_ids", []), d.get("captain_id")
+
+
+def _draft_problem(player_ids: list[int], captain_id: int | None, error: SelectionError) -> str:
+    missing = TEAM_SIZE - len(player_ids)
+    if missing > 0:
+        return f"Pick {missing} more player{'s' if missing != 1 else ''}."
+    if captain_id is None:
+        return "Choose a captain."
+    return str(error)
+
+
+def save_picks(db: Session, user: User, player_ids: list[int], captain_id: int | None,
+               now: datetime, name: str | None = None) -> SaveResult:
+    """Save picks as they're made, creating the user's team if needed.
+
+    A legal XI becomes the team in play at once. Anything else is kept as a
+    draft, and the last legal XI (if any) carries on playing until the draft
+    is finished.
+    """
+    if len(player_ids) > TEAM_SIZE:
+        raise SelectionError(f"A team can have at most {TEAM_SIZE} players.")
+    if len(set(player_ids)) != len(player_ids):
+        raise SelectionError("A player can only be picked once.")
+    if captain_id is not None and captain_id not in player_ids:
+        captain_id = None
+    if player_ids and db.query(Player).filter(Player.id.in_(player_ids)).count() != len(player_ids):
+        raise SelectionError("One or more selected players do not exist.")
+
+    team = db.query(FantasyTeam).filter_by(user_id=user.id).first()
+    new_name = clean_team_name(name) if name is not None and (team or name.strip()) else None
+    if team is None:
+        team = FantasyTeam(name=new_name or default_team_name(user), created_at=now,
+                           selected_at=now, user_id=user.id)
+        db.add(team)
+        db.flush()
+    elif new_name:
+        team.name = new_name
+
+    try:
+        validate_selection(db, player_ids, captain_id)
+    except SelectionError as e:
+        team.draft = json.dumps({"player_ids": player_ids, "captain_id": captain_id})
+        db.commit()
+        return SaveResult(team, False, _draft_problem(player_ids, captain_id, e), bool(team.players))
+    update_selection(db, team, player_ids, captain_id, now)
+    team.draft = None
+    db.commit()
+    return SaveResult(team, True, None, True)
 
 
 # --- Scoring ----------------------------------------------------------------

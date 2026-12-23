@@ -529,18 +529,62 @@ def player_tags(db: Session) -> dict[int, tuple[bool, bool]]:
     return {pid: (w, j) for pid, (w, j) in tags.items()}
 
 
+# Roles. A player who bowled in fewer than ROLE_MIN_BOWLED of their matches
+# is a batter. Otherwise it depends on how their batting and bowling points
+# compare: under ROLE_SHARE of them from batting is a bowler, over
+# 1 - ROLE_SHARE a batter, and in between an all-rounder. Points are counted
+# per match with bad days as 0, so one duck or expensive spell doesn't swing it.
+ROLES = {"batter": "Batter", "bowler": "Bowler", "allrounder": "All-rounder"}
+ROLE_MIN_BOWLED = 0.3
+ROLE_SHARE = 0.3
+
+
+def player_roles(db: Session) -> dict[int, str]:
+    """Role by player external id, from all their matches.
+
+    Pairs (softball) matches only count for players who've played no other
+    cricket, as everyone bats and bowls in them.
+    """
+    stats: dict[int, dict[bool, list[int]]] = defaultdict(dict)  # pid -> is_pairs -> [m, bowled, bat, bowl]
+    rows = (db.query(PlayerPerformance, Match.is_pairs)
+            .join(Match, PlayerPerformance.match_id == Match.id).all())
+    for perf, is_pairs in rows:
+        if perf.player_id is None:
+            continue
+        s = stats[perf.player_id].setdefault(bool(is_pairs), [0, 0, 0, 0])
+        s[0] += 1
+        s[1] += (perf.bowling_overs or 0) > 0
+        sections: dict[str, int] = defaultdict(int)
+        for section, points, _ in score_performance(perf).items:
+            sections[section] += points
+        s[2] += max(0, sections["Batting"])
+        s[3] += max(0, sections["Bowling"])
+    roles = {}
+    for pid, by_kind in stats.items():
+        matches, bowled, bat, bowl = by_kind.get(False) or by_kind[True]
+        if bowled < ROLE_MIN_BOWLED * matches:
+            roles[pid] = "batter"
+            continue
+        share = bat / (bat + bowl) if bat + bowl else 0.5
+        roles[pid] = ("bowler" if share < ROLE_SHARE else
+                      "batter" if share > 1 - ROLE_SHARE else "allrounder")
+    return roles
+
+
 def refresh_player_tags(bind) -> int:
-    """Store every player's women's and junior tags. Returns how many changed."""
+    """Store every player's women's and junior tags and role. Returns how many changed."""
     from sqlalchemy.orm import Session as _Session
     with _Session(bind=bind) as db:
         tags = player_tags(db)
+        roles = player_roles(db)
         changed = 0
         for p in db.query(Player).all():
             if p.external_id not in tags:
                 continue  # no matches: nothing to go on, keep what it has
             w, j = tags[p.external_id]
-            if bool(p.is_womens) != w or bool(p.is_junior) != j:
-                p.is_womens, p.is_junior = w, j
+            role = roles.get(p.external_id, p.role)
+            if bool(p.is_womens) != w or bool(p.is_junior) != j or p.role != role:
+                p.is_womens, p.is_junior, p.role = w, j, role
                 changed += 1
         db.commit()
         return changed

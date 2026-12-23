@@ -29,11 +29,17 @@
   const sideOf = p => [p.club, p.side].filter(Boolean).join(" · ");
   const clubCount = club => [...picked].filter(id => byId.get(id).club === club).length;
   const clubFull = p => Boolean(p.club) && clubCount(p.club) >= data.maxPerClub;
+  const ROLES = { batter: ["BAT", "Batter"], bowler: ["BOWL", "Bowler"], allrounder: ["AR", "All-rounder"] };
   const tagsOf = p => {
     const tags = [];
+    if (ROLES[p.role]) {
+      const r = el("span", "tag tag-role", ROLES[p.role][0]);
+      r.title = ROLES[p.role][1];
+      tags.push(r);
+    }
     if (p.womens) tags.push(el("span", "tag tag-w", "W"));
     if (p.junior) tags.push(el("span", "tag tag-j", "J"));
-    for (const t of tags) t.title = t.textContent === "W" ? "Plays women's cricket" : "Plays junior cricket";
+    for (const t of tags) if (!t.title) t.title = t.textContent === "W" ? "Plays women's cricket" : "Plays junior cricket";
     return tags;
   };
 
@@ -72,7 +78,7 @@
       cap.type = "button";
       cap.setAttribute("aria-pressed", String(id === captain));
       cap.setAttribute("aria-label", `Make ${p.name} captain`);
-      cap.addEventListener("click", () => { captain = id; render(); });
+      cap.addEventListener("click", () => { captain = id; render(); save(); });
       const remove = el("button", "icon-btn remove-btn", "×");
       remove.type = "button";
       remove.setAttribute("aria-label", `Remove ${p.name}`);
@@ -108,7 +114,7 @@
     const left = data.budget - spent();
     const list = data.players.filter(p =>
       (!club || p.club === club) &&
-      (!kind || p[kind]) &&
+      (!kind || (kind.startsWith("role:") ? p.role === kind.slice(5) : p[kind])) &&
       (!q || `${p.name} ${p.team ?? ""}`.toLowerCase().includes(q)) &&
       (!affordable.checked || picked.has(p.id) || p.cost <= left + 1e-9));
     const sorts = {
@@ -199,7 +205,8 @@
     captain = team[Math.floor(Math.random() * team.length)].id;
     shown = PAGE;
     render();
-    show(`Random team picked, captain ${byId.get(captain).name}. Save to keep it, or press again for another.`, "ok");
+    show(`Random team picked, captain ${byId.get(captain).name}. Press again for another.`, "ok");
+    save();
   });
 
   function toggle(id) {
@@ -217,6 +224,7 @@
     }
     show("");
     render();
+    save();
   }
 
   const resetAndRender = () => { shown = PAGE; renderList(); };
@@ -227,14 +235,28 @@
   affordable.addEventListener("change", resetAndRender);
   $("more").addEventListener("click", () => { shown += PAGE; renderList(); });
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const button = $("save");
-    button.disabled = true;
-    const body = { name: nameInput.value, player_ids: [...picked], captain_id: captain };
+  // Saving as you go. Every change is sent; if one is on its way, the latest
+  // picks are sent as soon as it returns, so saves never cross over.
+  const saveState = $("save-state");
+  let saving = false, again = false, nameChanged = false;
+  const status = (text, kind) => { saveState.textContent = text; saveState.className = `save-state ${kind || ""}`; };
+
+  function describe(result) {
+    const gw = result.applies_from ? ` from gameweek ${result.applies_from.number}` : "";
+    if (result.complete) return [`Saved. This XI plays${gw}.`, "ok"];
+    if (result.has_xi) return [`Saved. ${result.problem} Until then your last complete XI plays.`, "todo"];
+    return [`Saved. ${result.problem} Your team plays once its XI is complete.`, "todo"];
+  }
+
+  async function save() {
+    if (saving) { again = true; return; }
+    saving = true;
+    status("Saving…", "busy");
+    const body = { player_ids: [...picked], captain_id: captain };
+    if (nameChanged) body.name = nameInput.value;
     try {
-      const res = await fetch(data.hasTeam ? "/api/teams/me" : "/api/teams", {
-        method: data.hasTeam ? "PUT" : "POST",
+      const res = await fetch("/api/teams/me/picks", {
+        method: "PUT",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         credentials: "same-origin",
         body: JSON.stringify(body),
@@ -242,21 +264,36 @@
       const result = await res.json().catch(() => ({}));
       if (!res.ok) {
         const detail = Array.isArray(result.detail) ? result.detail.map(d => d.msg).join("; ") : result.detail;
-        show(detail || "Something went wrong. Try again.", "error");
-        return;
+        status(res.status === 401 ? "You've been signed out. Sign in again to save." :
+               detail || "Not saved. Something went wrong: try again.", "error");
+        if (res.status === 400 && body.name !== undefined) nameInput.value = data.teamName;
+      } else {
+        if (body.name !== undefined) nameChanged = false;
+        data.teamName = result.name;
+        if (!nameInput.value.trim()) nameInput.value = result.name;
+        data.hasTeam = true;
+        status(...describe(result));
       }
-      if (!data.hasTeam) {
-        window.location.reload();
-        return;
-      }
-      const gw = result.applies_from;
-      show(gw ? `Saved. Your team counts from gameweek ${gw.number}.` : "Saved.", "ok");
     } catch {
-      show("Could not reach the server. Check your connection and try again.", "error");
+      status("Not saved: couldn't reach the server. Check your connection; your next change will try again.", "error");
     } finally {
-      button.disabled = false;
+      saving = false;
+      if (again) { again = false; save(); }
     }
+  }
+
+  nameInput.addEventListener("change", () => {
+    if (!data.hasTeam && !picked.size) return;   // saved with the first pick
+    nameChanged = true;
+    save();
   });
+  nameInput.addEventListener("input", () => { nameChanged = true; });
+  form.addEventListener("submit", event => { event.preventDefault(); save(); });   // Enter in the name box
+
+  if (data.isDraft) {
+    status(data.hasXI ? "Your changes aren't a complete XI yet, so your last complete XI still plays."
+                      : "Your team plays once its XI is complete.", "todo");
+  }
 
   render();
 })();

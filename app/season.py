@@ -108,6 +108,7 @@ def start_season(db: Session, plan: SeasonPlan, now: datetime) -> dict:
         if team.players:
             cleared += 1
         team.players = []
+        team.draft = None
         team.selected_at = now
     db.commit()
 

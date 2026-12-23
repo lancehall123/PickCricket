@@ -152,7 +152,7 @@ def player_page(player_id: int, request: Request, season: str | None = None,
     seasons = scoring.player_seasons(db, player)
     if season not in seasons:
         season = seasons[0] if seasons else None
-    return render(request, "player.html", user, player=player, info=player_json(player),
+    return render(request, "player.html", user, player=player, info=player_json(player), roles=scoring.ROLES,
                   seasons=seasons, b=scoring.player_breakdown(db, player, season),
                   price_min=scoring.MANUAL_PRICE_MIN, price_max=scoring.MANUAL_PRICE_MAX)
 
@@ -166,13 +166,22 @@ def my_team(request: Request, db: Session = Depends(get_db), now=Depends(get_now
         return r
     team = db.query(FantasyTeam).filter_by(user_id=user.id).first()
     players = db.query(Player).order_by(Player.total_points.desc(), Player.name).all()
+    draft = game.draft_picks(team)
+    if draft:
+        ids, captain = draft
+        selected = {pid: pid == captain for pid in ids}
+    else:
+        selected = {tp["id"]: tp["is_captain"] for tp in current_picks(team)} if team else {}
     return render(request, "my_team.html", user,
                   team=team,
                   picker={
                       "players": [player_json(p) for p in players],
-                      "selected": {tp["id"]: tp["is_captain"] for tp in current_picks(team)} if team else {},
+                      "selected": selected,
                       "teamName": team.name if team else "",
+                      "defaultName": game.default_team_name(user),
                       "hasTeam": team is not None,
+                      "hasXI": bool(team and team.players),
+                      "isDraft": bool(draft),
                       "budget": game.BUDGET,
                       "teamSize": game.TEAM_SIZE,
                       "maxPerClub": game.MAX_PER_CLUB,

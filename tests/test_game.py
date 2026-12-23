@@ -247,3 +247,61 @@ def test_one_player_cannot_fill_both_places(db, season):
     p2.is_womens = True                            # now someone else covers one of them
     db.commit()
     game.validate_selection(db, XI, 1)
+
+
+# --- Saving as you go ---
+
+def test_save_picks_creates_a_team_and_keeps_drafts(db):
+    make_players(db)
+    user = make_user(db, "kelso")
+    now = datetime(2025, 4, 20, 12, 0)
+    r = game.save_picks(db, user, [1, 2], None, now)
+    assert not r.complete and not r.has_xi and r.problem == "Pick 9 more players."
+    assert r.team.name == "Kelso's XI" and r.team.players == []
+    assert game.draft_picks(r.team) == ([1, 2], None)
+
+    r = game.save_picks(db, user, XI, None, now)
+    assert r.problem == "Choose a captain."
+    r = game.save_picks(db, user, XI, 1, now, name="Ducks")
+    assert r.complete and r.has_xi and r.team.name == "Ducks"
+    assert game.draft_picks(r.team) is None and len(r.team.players) == 11
+
+
+def test_unfinished_changes_leave_the_last_complete_xi_playing(db):
+    make_players(db)
+    gws = game.generate_gameweeks(db, "2025", date(2025, 4, 28), 2)
+    user = make_user(db, "kelso")
+    game.save_picks(db, user, XI, 1, datetime(2025, 4, 20))
+    r = game.save_picks(db, user, XI[:10], 1, datetime(2025, 4, 22))       # removed one, not replaced
+    assert not r.complete and r.has_xi and r.problem == "Pick 1 more player."
+
+    game.lock_past_gameweeks(db, r.team, gws[0].deadline + timedelta(hours=1))
+    locked = db.query(GameweekSelection).filter_by(team_id=r.team.id, gameweek_id=gws[0].id).count()
+    assert locked == 11                                                     # the complete XI played
+
+
+def test_save_picks_rule_problems_are_explained(db):
+    make_players(db)
+    user = make_user(db, "kelso")
+    no_womens = [2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    r = game.save_picks(db, user, no_womens, 2, datetime(2025, 4, 20))
+    assert not r.complete and "women's cricket" in r.problem
+
+
+@pytest.mark.parametrize("ids,message", [
+    (list(range(1, 13)), "at most 11"),
+    ([1, 1], "only be picked once"),
+    ([1, 999], "do not exist"),
+])
+def test_save_picks_refuses_nonsense(db, ids, message):
+    make_players(db)
+    with pytest.raises(game.SelectionError, match=message):
+        game.save_picks(db, make_user(db, "kelso"), ids, None, datetime(2025, 4, 20))
+
+
+def test_blank_name_on_an_existing_team_is_refused(db):
+    make_players(db)
+    user = make_user(db, "kelso")
+    game.save_picks(db, user, [1], None, datetime(2025, 4, 20))
+    with pytest.raises(game.SelectionError, match="Give your team a name"):
+        game.save_picks(db, user, [1, 2], None, datetime(2025, 4, 20), name="  ")

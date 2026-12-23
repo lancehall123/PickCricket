@@ -33,12 +33,14 @@ Base = declarative_base()
 # (Worth replacing with Alembic once the schema changes more often.)
 _ADDED_COLUMNS = {
     "fantasy_team_players": {"is_captain": "BOOLEAN NOT NULL DEFAULT 0"},
-    "fantasy_teams": {"user_id": "INTEGER REFERENCES users(id)", "selected_at": "DATETIME"},
+    "fantasy_teams": {"user_id": "INTEGER REFERENCES users(id)", "selected_at": "DATETIME",
+                      "draft": "TEXT"},
     "matches": {"is_pairs": "BOOLEAN"},
     "players": {"full_name": "VARCHAR", "display_name": "VARCHAR",
                 "price_manual": "BOOLEAN NOT NULL DEFAULT 0",
                 "is_womens": "BOOLEAN NOT NULL DEFAULT 0",
-                "is_junior": "BOOLEAN NOT NULL DEFAULT 0"},
+                "is_junior": "BOOLEAN NOT NULL DEFAULT 0",
+                "role": "VARCHAR"},
 }
 
 

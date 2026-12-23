@@ -36,7 +36,12 @@
       const who = el("td", "team-cell");
       const link = el("a", "player-link", p.name);
       link.href = `/players/${encodeURIComponent(p.id)}`;
-      who.append(link, el("small", "only-sm", [p.club, p.side].filter(Boolean).join(" · ")));
+      const ROLES = { batter: ["BAT", "Batter"], bowler: ["BOWL", "Bowler"], allrounder: ["AR", "All-rounder"] };
+      const extra = [];
+      if (ROLES[p.role]) { const t = el("span", "tag tag-role", ROLES[p.role][0]); t.title = ROLES[p.role][1]; extra.push(t); }
+      if (p.womens) { const t = el("span", "tag tag-w", "W"); t.title = "Plays women's cricket"; extra.push(t); }
+      if (p.junior) { const t = el("span", "tag tag-j", "J"); t.title = "Plays junior cricket"; extra.push(t); }
+      who.append(link, ...extra, el("small", "only-sm", [p.club, p.side].filter(Boolean).join(" · ")));
       const clubCell = el("td", "team-cell hide-sm");
       clubCell.append(el("span", "", p.club), el("small", "", p.side));
       const price = el("td", "num");

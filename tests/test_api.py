@@ -627,3 +627,26 @@ def test_my_team_prompts_after_season_clear(client, db, clock, season):
     plan = season_setup.plan_season(db, "2026", date(2026, 4, 20), date(2026, 5, 1), None, clock.now)
     season_setup.start_season(db, plan, clock.now)
     assert "A new season is starting" in client.get("/my-team").text
+
+
+def test_picks_save_as_you_go(client, db, season):
+    signup(client)
+    res = client.put("/api/teams/me/picks", headers=api_headers(client), json={"player_ids": [1, 2]})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["complete"] is False and body["problem"] == "Pick 9 more players."
+    page = client.get("/my-team").text
+    assert "Changes save as you make them" in page and '"isDraft": true' in page
+
+    res = client.put("/api/teams/me/picks", headers=api_headers(client),
+                     json={"player_ids": XI, "captain_id": 1, "name": "Ducks"})
+    assert res.json()["complete"] is True and res.json()["applies_from"]["number"] == 1
+    team_id = client.get("/api/me").json()["team_id"]
+    assert client.get(f"/api/teams/{team_id}").json()["name"] == "Ducks"
+    assert '"isDraft": false' in client.get("/my-team").text
+
+
+def test_picks_need_sign_in_and_csrf(client):
+    assert client.put("/api/teams/me/picks", json={"player_ids": []}).status_code == 401
+    signup(client)
+    assert client.put("/api/teams/me/picks", json={"player_ids": []}).status_code == 403

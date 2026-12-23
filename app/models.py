@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Date, ForeignKey, Float, Boolean, DateTime, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Date, ForeignKey, Float, Boolean, DateTime, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 from datetime import UTC, datetime
 from .database import Base
@@ -26,6 +26,8 @@ class Player(Base):
     # Played women's or junior cricket in the latest season they played.
     is_womens = Column(Boolean, nullable=False, default=False)
     is_junior = Column(Boolean, nullable=False, default=False)
+    # "batter", "bowler" or "allrounder", from how they've scored. Null until they've played.
+    role = Column(String, nullable=True)
     total_points = Column(Integer, nullable=True, default=0)
     points_breakdown = Column(String, nullable=True)
     performances = relationship("PlayerPerformance", back_populates="player")
@@ -96,6 +98,10 @@ class FantasyTeam(Base):
     # before this never had this XI, so it is never locked into them.
     # Null for teams saved before this was recorded: created_at is used.
     selected_at = Column(DateTime, nullable=True)
+    # Picks saved as they're made that don't yet form a legal XI, as JSON
+    # {"player_ids": [...], "captain_id": n}. Null when the picks are the XI
+    # below. Drafts never lock: the last complete XI plays meanwhile.
+    draft = Column(Text, nullable=True)
     # One team per user. Nullable only for teams made before accounts existed.
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, unique=True)
 

@@ -413,3 +413,48 @@ def test_manual_price_out_of_range(db, price):
     with pytest.raises(ValueError):
         set_manual_price(db, player, price)
     assert player.cost == before and not player.price_manual
+
+
+# --- Roles ---
+
+from app.scoring import player_roles  # noqa: E402
+
+
+def _innings(db, pid, mid, runs=0, overs=0.0, wickets=0, pairs=False, conceded=None):
+    if not db.query(Player).filter_by(external_id=pid).first():
+        db.add(Player(name=f"P{pid}", external_id=pid))
+    if db.get(Match, mid) is None:
+        db.add(Match(id=mid, result_id=mid, match_date=date(2026, 5, 1 + mid % 28), season="2026",
+                     grade="Midweek Division One", is_pairs=pairs))
+    db.add(PlayerPerformance(match_id=mid, player_id=pid, batting_runs=runs, batting_balls=max(runs, 1),
+                             dismissal_text="b X", bowling_overs=overs or None,
+                             bowling_runs=(conceded if conceded is not None else int(overs * 6)) if overs else None,
+                             bowling_wickets=wickets if overs else None))
+    db.commit()
+
+
+def test_roles(db):
+    for m in range(1, 5):
+        _innings(db, 1, m, runs=40)                              # never bowls
+        _innings(db, 2, m, runs=2, overs=4, wickets=2)           # bowls, bats a little
+        _innings(db, 3, m, runs=35, overs=4, wickets=2)          # does both
+        _innings(db, 4, m, runs=30, overs=1 if m == 1 else 0)    # bowled once in 4: a batter
+    roles = player_roles(db)
+    assert (roles[1], roles[2], roles[3], roles[4]) == ("batter", "bowler", "allrounder", "batter")
+
+
+def test_roles_ignore_pairs_unless_thats_all_they_play(db):
+    for m in range(1, 4):
+        _innings(db, 1, m, runs=40)                              # a batter in normal cricket...
+        _innings(db, 1, 10 + m, runs=5, overs=2, wickets=3, pairs=True)   # ...who bowls in softball
+        _innings(db, 2, 10 + m, runs=5, overs=2, wickets=3, pairs=True)   # only plays softball
+    roles = player_roles(db)
+    assert roles[1] == "batter" and roles[2] == "bowler"
+
+
+def test_roles_are_stored(db):
+    for m in range(1, 4):
+        _innings(db, 11, m, runs=1, overs=4, wickets=3)
+    refresh_player_tags(db.get_bind())
+    db.expire_all()
+    assert db.query(Player).filter_by(external_id=11).one().role == "bowler"

@@ -58,6 +58,7 @@ def player_json(p: Player) -> dict:
         "total_points": p.total_points or 0,
         "womens": bool(p.is_womens),
         "junior": bool(p.is_junior),
+        "role": p.role,
     }
 
 
@@ -205,6 +206,29 @@ def update_my_team(req: UpdateTeam, user: User = Depends(require_user),
         "message": "Team saved.",
         "applies_from": gameweek_json(upcoming, now) if upcoming else None,
         "current_selection": current_picks(team),
+    }
+
+
+@router.put("/teams/me/picks")
+def save_my_picks(req: UpdateTeam, user: User = Depends(require_user),
+                  db: Session = Depends(get_db), now: datetime = Depends(get_now)):
+    """Save picks as they're made (the team picker calls this after every change).
+
+    Creates the team if needed. Picks that aren't yet a legal XI are kept as
+    a draft; the last legal XI plays until they are.
+    """
+    try:
+        r = game.save_picks(db, user, req.player_ids, req.captain_id, now, req.name)
+    except game.SelectionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    upcoming = game.next_gameweek(db, now)
+    return {
+        "team_id": r.team.id,
+        "name": r.team.name,
+        "complete": r.complete,
+        "problem": r.problem,
+        "has_xi": r.has_xi,
+        "applies_from": gameweek_json(upcoming, now) if upcoming else None,
     }
 
 

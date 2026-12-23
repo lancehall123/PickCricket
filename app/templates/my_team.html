@@ -11,7 +11,7 @@
 </div>
 
 {% if team and not team.players and next_gameweek %}
-<div class="flash">A new season is starting. Pick your XI for {{ next_gameweek.season }} at the new prices and save it before the deadline.</div>
+<div class="flash">A new season is starting. Pick your XI for {{ next_gameweek.season }} at the new prices before the deadline. Changes save as you go.</div>
 {% endif %}
 
 <form id="picker" class="picker" data-csrf="{{ csrf }}">
@@ -22,10 +22,10 @@
       <div class="meter" id="meter"><i></i></div>
     </div>
     <ul class="rules-check" id="rules-check" aria-label="Team rules"></ul>
+    <div id="save-state" class="save-state" role="status" aria-live="polite"></div>
     <ol class="slots" id="squad"></ol>
     <button type="button" id="random" class="button ghost random-btn">Pick a random team</button>
-    <button type="submit" id="save" class="button gold save">{{ "Save changes" if team else "Create team" }}</button>
-    <p class="note">Tap <b>C</b> to make a player captain: they score double. <span class="tag tag-w">W</span> plays women's cricket, <span class="tag tag-j">J</span> junior cricket. <a href="/rules#team-rules">Team rules</a></p>
+    <p class="note">Changes save as you make them. Tap <b>C</b> to make a player captain: they score double. <span class="tag tag-role">BAT</span> <span class="tag tag-role">BOWL</span> <span class="tag tag-role">AR</span> batter, bowler, all-rounder. <span class="tag tag-w">W</span> plays women's cricket, <span class="tag tag-j">J</span> junior cricket. <a href="/rules#team-rules">Team rules</a></p>
     <div id="message" class="flash" role="status"></div>
   </aside>
 
@@ -38,6 +38,9 @@
           <option value="">All players</option>
           <option value="womens">Women's players</option>
           <option value="junior">Junior players</option>
+          <option value="role:batter">Batters</option>
+          <option value="role:bowler">Bowlers</option>
+          <option value="role:allrounder">All-rounders</option>
         </select>
         <select id="sort" aria-label="Sort by">
           <option value="points">Most points</option>

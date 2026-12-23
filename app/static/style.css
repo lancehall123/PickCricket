@@ -477,3 +477,11 @@ a.player-link:hover { color: var(--pitch-600); }
 .season-start .plan { margin: .5rem 0 1rem; padding-left: 1.2rem; }
 .season-start .plan li { margin: .35rem 0; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+
+/* Picker: role tags and save status */
+.tag-role { background: #eef0e6; color: #4a5236; border-color: #d5d9c4; }
+.save-state { min-height: 1.4em; margin: .6rem 0 .2rem; font-size: .9rem; color: rgba(255,255,255,.85); }
+.save-state.ok { color: #b9f0c9; }
+.save-state.todo { color: #ffe08a; }
+.save-state.error { color: #ffb4a8; font-weight: 600; }
+.save-state.busy { color: rgba(255,255,255,.65); }

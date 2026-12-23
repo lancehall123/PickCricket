@@ -27,6 +27,9 @@
     <li><span>At most <b>{{ game.MAX_PER_CLUB }} players from the same club</b>, across all its teams.</span></li>
     <li><span>Whether a player counts as women's or junior depends on the matches they played in their most recent season.</span></li>
   </ul>
+  <p>Your team saves as you pick. Only a <b>complete XI that meets every rule</b> plays: while you're part-way through changes, your last complete XI carries on playing.</p>
+  <h3 id="roles">Batters, bowlers and all-rounders</h3>
+  <p>Each player is marked <span class="tag tag-role">BAT</span> batter, <span class="tag tag-role">BOWL</span> bowler or <span class="tag tag-role">AR</span> all-rounder, from the matches they've played. Someone who bowls in fewer than {{ (s.ROLE_MIN_BOWLED * 100) | round | int }}% of their matches is a batter. Otherwise, it depends where their points come from: mostly batting makes a batter, mostly bowling a bowler, and a good mix an all-rounder. It's a guide to help you pick; there are no rules about how many of each you need.</p>
 </section>
 
 <section id="gameweeks" class="card rules-card">
